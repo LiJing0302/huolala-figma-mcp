@@ -120,6 +120,7 @@ class Style(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
     line_height: Optional[Union[int, str]] = None       # 行高（如 1.5, "24px", "150%", "normal"）
     letter_spacing: Optional[str] = None                # 字间距（如 "2px", "0.1em", "normal"）
     text_indent: Optional[str] = None                   # 首行缩进（如 "2em", "50%", "10px"）
+    text_shadow: Optional[str] = None                   # 文字阴影
 
     text_align: Optional[str] = None                    # 文本水平对齐方式，支持 "left" | "center" | "right" | "justify"
     vertical_align: Optional[str] = None                # 文本垂直对齐方式，支持 "top" | "middle" | "bottom" | "baseline" | "sub" | "super" | 长度值或百分比（如 "10px", "50%"）
@@ -159,6 +160,7 @@ class Style(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
 
     # ===== 效果 =====
     box_shadow: Optional[str] = None                    # 阴影，支持 "none" | 阴影值（如 "10px 10px 5px #888888"）| 多个阴影值
+    backdrop_filter: Optional[str] = None               # 背景滤镜，如 "blur(6px)"
     overflow: Optional[str] = None                      # 溢出处理，支持 "visible" | "hidden" | "scroll" | "auto" | "clip"
     box_sizing: Optional[str] = None                    # 盒模型，支持 "border-box" | "content-box" - 用于处理边框与尺寸的关系
     transform: Optional[str] = None                     # 变换，支持 "translateX(-50%)" | "translate(-50%, -50%)" | "rotate(45deg)" 等
@@ -233,6 +235,8 @@ class FigmaInfo(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
     width: Optional[int] = None                     # figma width(原始值)
     height: Optional[int] = None                    # figma height(原始值)
     font_post_script_name: Optional[str] = None     # figma font_post_script_name(用于字体导出)
+    text_auto_resize: Optional[str] = None          # 原始文字框自动尺寸模式
+    layout_sizing_horizontal: Optional[str] = None  # 原始水平尺寸模式（如 FILL）
     bounding_box_size: Optional[Size] = None        # figma节点本身大小
     render_bounds_size: Optional[Size] = None       # figma节点实际渲染大小(包含阴影、边框等大小)
     render_bounds_position: Optional[Point] = None  # 原始设计稿 absoluteRenderBounds 的 x, y
@@ -288,6 +292,7 @@ class AbstractComponent(msgspec.Struct, kw_only=True, forbid_unknown_fields=True
     parent_id: Optional[str] = None                         # 父组件ID（只有父节点才会为None，子节点必须有该值）
     figma: Optional[FigmaInfo] = None                       # figma元数据
     extensions: Optional[Dict[str, Any]] = None             # 扩展信息(DSL加工层可以自由添加)
+    text_auto_resize: Optional[str] = None                   # 文本空白渲染所需的原始尺寸模式
 
     layout: Optional[Layout] = None                         # 布局信息
     style: Style = msgspec.field(default_factory=Style)     # 样式信息

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Figma 转 HTML · 调试台</title>
+<style>
+:root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#222b3b;background:#f4f6fa;font-size:14px}*{box-sizing:border-box}body{margin:0}header{height:66px;background:#fff;border-bottom:1px solid #e7eaf0;display:flex;align-items:center;padding:0 32px;gap:12px}.logo{width:32px;height:32px;background:#ff6535;border-radius:9px;color:white;display:grid;place-items:center;font-weight:800;font-size:18px}header strong{font-size:16px}header span{color:#a1a9b7;margin-left:4px}main{max-width:1600px;margin:auto;padding:28px 32px}.intro h1{font-size:24px;margin:0 0 8px}.intro p,.hint{color:#8490a2}.layout{display:grid;grid-template-columns:340px minmax(0,1fr);gap:20px;margin-top:24px}.panel{background:white;border:1px solid #e8ebf1;border-radius:12px;box-shadow:0 4px 18px #202c4010}.settings{padding:22px;height:fit-content}.section-title{font-size:15px;font-weight:700;margin:0 0 18px}.divider{height:1px;background:#edf0f4;margin:24px 0}label{display:block;font-weight:600;margin-bottom:8px}input,select{width:100%;border:1px solid #dce1e9;border-radius:7px;padding:10px 11px;color:#263246;background:white;font:inherit;outline:none}input:focus,select:focus{border-color:#ff784e;box-shadow:0 0 0 3px #ff784e1b}.field{margin-bottom:17px}.hint{font-size:12px;line-height:1.6;margin:7px 0 0}.check{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:400}.check input{width:auto}.generate{width:100%;border:0;background:#f5653a;color:white;border-radius:8px;padding:12px;font:inherit;font-weight:700;cursor:pointer}.generate:hover{background:#e8562d}.generate:disabled{opacity:.6;cursor:wait}.workspace{overflow:hidden;min-height:680px;display:flex;flex-direction:column}.toolbar{height:60px;border-bottom:1px solid #edf0f4;display:flex;align-items:center;gap:8px;padding:0 20px}.tab,.copy{border:0;background:transparent;font:inherit;color:#8893a4;cursor:pointer;padding:9px 12px}.tab.active{color:#ed6338;font-weight:700;background:#fff3ee;border-radius:6px}.copy{margin-left:auto;border:1px solid #e1e6ed;border-radius:6px;color:#596579}.content{flex:1;background:#f8f9fc;position:relative;min-height:620px}.empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#99a3b2;gap:10px}.empty-icon{width:58px;height:58px;margin:auto;border-radius:16px;background:#fff0e9;color:#f5653a;font-size:28px;display:grid;place-items:center}.empty strong{color:#566276;font-size:15px}iframe{width:100%;height:100%;position:absolute;border:0;background:white}pre{position:absolute;inset:0;margin:0;padding:22px;overflow:auto;background:#202939;color:#e3eaf3;white-space:pre-wrap;word-break:break-word;font:12px/1.6 ui-monospace,monospace}.status{min-height:20px;color:#7b8798;font-size:12px;margin-top:12px;line-height:1.5}.error{color:#d34638}.history-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.history-head .section-title{margin:0}.history-count{font-size:12px;color:#98a2b2}.history-list{display:grid;gap:8px;margin-top:14px;max-height:360px;overflow:auto}.history-empty{color:#98a2b2;font-size:12px;line-height:1.6}.history-item{display:flex;align-items:stretch;border:1px solid #edf0f4;border-radius:8px;overflow:hidden}.history-item.selected{border-color:#f5a384;background:#fff8f5}.history-open{min-width:0;flex:1;border:0;background:transparent;text-align:left;padding:10px;cursor:pointer;color:#344054}.history-open strong,.history-open span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.history-open strong{font-size:12px}.history-open span{font-size:11px;color:#98a2b2;margin-top:5px}.history-delete{align-self:center;border:0;background:transparent;color:#a2aab6;font-size:17px;padding:8px;cursor:pointer}.history-delete:hover{color:#d34638}.workspace{min-width:0}.toolbar{justify-content:space-between}.toolbar-title{font-size:15px;font-weight:700}.dimensions{font-size:12px;color:#8a96a7}.compare-scroll{position:absolute;inset:0;overflow:auto;padding:22px}.compare-row{display:flex;align-items:flex-start;gap:24px;width:max-content;min-width:100%}.compare-column{flex:none}.compare-label{font-weight:700;color:#566276;margin-bottom:12px}.compare-frame{background:white;border:1px solid #e5e9ef;box-sizing:content-box;box-shadow:0 3px 12px #24344d0c}.compare-frame img{display:block;width:100%;height:auto}.compare-frame iframe{position:static;display:block;width:100%;border:0;background:white}.missing-design{display:grid;place-items:center;min-height:180px;color:#98a2b2;font-size:13px;text-align:center;padding:20px}[hidden]{display:none!important}@media(max-width:800px){header{padding:0 18px}main{padding:22px 16px}.layout{grid-template-columns:1fr}.workspace{min-height:520px}.content{min-height:460px}}
+</style>
+<style>
+.toolbar{height:auto;min-height:60px;flex-wrap:wrap;padding:12px 20px;gap:10px}.toolbar-group,.compare-controls,.mode-switch{display:flex;align-items:center;gap:10px}.toolbar-group{flex-wrap:wrap}.mode-switch{gap:2px;padding:3px;background:#f2f4f7;border-radius:8px}.mode-switch button{border:0;border-radius:6px;padding:6px 12px;background:transparent;color:#667085;font:inherit;cursor:pointer}.mode-switch button[aria-pressed="true"]{background:white;color:#e85d33;box-shadow:0 1px 3px #1018281a}.mode-switch button:disabled{opacity:.45;cursor:not-allowed}.compare-controls{color:#667085;font-size:12px}.compare-controls label{margin:0;white-space:nowrap}.compare-controls input{width:120px;padding:0;accent-color:#f5653a}.compare-controls output{min-width:34px;font-variant-numeric:tabular-nums}.overlay-frame{position:relative;overflow:hidden;box-sizing:content-box;background:white;border:1px solid #e5e9ef;box-shadow:0 3px 12px #24344d0c}.overlay-frame iframe{display:block;position:relative;width:100%;border:0;background:white}.overlay-frame img{display:block;position:absolute;top:0;left:0;width:100%;height:auto;pointer-events:none}.overlay-drag{position:absolute;inset:0;cursor:grab;touch-action:none;outline:none}.overlay-drag.dragging{cursor:grabbing}.overlay-drag:focus-visible{outline:2px solid #f5653a;outline-offset:-2px}.offset-value{white-space:nowrap;font-variant-numeric:tabular-nums}.reset-offset{border:1px solid #e1e6ed;border-radius:6px;background:white;padding:5px 8px;color:#596579;font:inherit;cursor:pointer}.compare-note{margin:0 0 12px;color:#8490a2;font-size:12px}.mode-switch button:focus-visible,.compare-controls input:focus-visible{outline:2px solid #f5653a;outline-offset:2px}
+
+</style>
+</head>
+<body><header><div class="logo">F</div><strong>Figma to HTML</strong><span> / 调试台</span></header>
+<main><div class="intro"><h1>设计稿调试台</h1><p>粘贴 Figma 节点链接，生成页面并即时查看效果。</p></div>
+<div class="layout"><aside class="panel settings"><form id="form"><p class="section-title">生成配置</p><div class="field"><label for="url">Figma 页面链接</label><input id="url" placeholder="https://www.figma.com/design/..." required><p class="hint">在 Figma 中选中画板或节点后复制链接，链接需包含 node-id。</p></div><div class="divider"></div><p class="section-title">AI 模型配置</p><div class="field"><label for="provider">模型服务</label><select id="provider"><option value="none">不启用 AI</option><option value="openai">OpenAI 兼容多模态接口</option></select><p class="hint">启用后使用多模态模型辅助识别 UI 结构。</p></div><div id="modelFields" hidden><div class="field"><label for="base">API 地址</label><input id="base" placeholder="https://api.example.com/v1" value="https://api.openai.com/v1"></div><div class="field"><label for="model">模型名称</label><input id="model" placeholder="输入支持图片的模型名称"></div><div class="field"><label for="key">API Key</label><input id="key" type="password" autocomplete="off" placeholder="输入 API Key"><p class="hint">密钥仅用于本次生成，不会保存在浏览器中。</p></div><div class="field"><label class="check"><input id="jsonMode" type="checkbox" checked>启用 JSON 响应格式</label></div></div><button class="generate" id="submit">生成 HTML →</button><div id="status" class="status" role="status" aria-live="polite">需要先在服务端配置 Figma Token。</div></form><div class="divider"></div><div class="history-head"><p class="section-title">历史生成记录</p><span class="history-count" id="historyCount"></span></div><div id="history" class="history-list" aria-live="polite"><span class="history-empty">正在加载记录…</span></div></aside>
+<section class="panel workspace"><div class="toolbar"><div class="toolbar-group"><span class="toolbar-title">设计对照</span><span class="dimensions" id="dimensions"></span></div><div class="toolbar-group" id="comparisonToolbar" hidden><div class="mode-switch" role="group" aria-label="对比方式"><button id="sideBySide" type="button" aria-pressed="true">并排对比</button><button id="overlayMode" type="button" aria-pressed="false">叠图对比</button></div><div class="compare-controls" id="overlayControls" hidden><label for="overlayOpacity">设计图透明度</label><input id="overlayOpacity" type="range" min="0" max="100" value="50"><output id="opacityValue" for="overlayOpacity">50%</output><span class="offset-value" id="overlayOffset" aria-live="polite">偏移：0, 0 px</span><button class="reset-offset" id="resetOffset" type="button">重置位置</button></div></div></div><div class="content"><div class="empty" id="empty"><div class="empty-icon">◇</div><strong>准备开始</strong><span>输入设计稿链接后，在此对照设计图与生成页面</span></div><div class="compare-scroll" id="comparison" hidden><div class="compare-row" id="sideBySideView"><div class="compare-column"><div class="compare-label">Figma 设计图</div><div class="compare-frame" id="designFrame"><img id="design" alt="Figma 设计图" hidden><div id="missingDesign" class="missing-design" hidden>这条历史记录没有保存设计图或尺寸，请重新生成。</div></div></div><div class="compare-column"><div class="compare-label">生成页面</div><div class="compare-frame" id="pageFrame"><iframe id="preview" title="生成页面预览" sandbox></iframe></div></div></div><div id="overlayView" hidden><div class="compare-label">叠图对比</div><p class="compare-note">拖动设计图调整位置；选中图后按方向键微调 1px，按住 Shift 每次移动 10px。</p><div class="overlay-frame" id="overlayFrame"><img id="overlayDesign" alt="" aria-hidden="true" draggable="false"><div class="overlay-drag" id="overlayDrag" tabindex="0" aria-label="移动设计图：拖动或使用方向键，按住 Shift 移动 10 像素"></div></div></div></div></div></section></div></main>
+<script>
+const $ = id => document.getElementById(id);
+let selectedId = '';
+let canOverlay = false;
+let comparisonMode = 'side';
+let overlayX = 0, overlayY = 0;
+let dragStart = null;
+function setOverlayOffset(x, y) {
+  overlayX = Math.round(x); overlayY = Math.round(y);
+  $('overlayDesign').style.transform = `translate(${overlayX}px, ${overlayY}px)`;
+  $('overlayOffset').textContent = `偏移：${overlayX}, ${overlayY} px`;
+}
+function endOverlayDrag(event) {
+  if (!dragStart || event.pointerId !== dragStart.id) return;
+  dragStart = null;
+  $('overlayDrag').classList.remove('dragging');
+}
+$('overlayDrag').addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  $('overlayDrag').focus({preventScroll: true});
+  dragStart = {id: event.pointerId, x: event.clientX, y: event.clientY, offsetX: overlayX, offsetY: overlayY};
+  $('overlayDrag').setPointerCapture(event.pointerId);
+  $('overlayDrag').classList.add('dragging');
+});
+$('overlayDrag').addEventListener('pointermove', event => {
+  if (!dragStart || event.pointerId !== dragStart.id) return;
+  setOverlayOffset(dragStart.offsetX + event.clientX - dragStart.x, dragStart.offsetY + event.clientY - dragStart.y);
+});
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type => $('overlayDrag').addEventListener(type, endOverlayDrag));
+$('overlayDrag').addEventListener('keydown', event => {
+  const moves = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+  const move = moves[event.key];
+  if (!move || event.altKey || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  const step = event.shiftKey ? 10 : 1;
+  setOverlayOffset(overlayX + move[0] * step, overlayY + move[1] * step);
+});
+$('resetOffset').addEventListener('click', () => { setOverlayOffset(0, 0); $('overlayDrag').focus({preventScroll: true}); });
+function setComparisonMode(mode) {
+  comparisonMode = mode === 'overlay' && canOverlay ? 'overlay' : 'side';
+  const overlay = comparisonMode === 'overlay';
+  $('sideBySideView').hidden = overlay;
+  $('overlayView').hidden = !overlay;
+  $('overlayControls').hidden = !overlay;
+  $('sideBySide').setAttribute('aria-pressed', String(!overlay));
+  $('overlayMode').setAttribute('aria-pressed', String(overlay));
+  (overlay ? $('overlayFrame') : $('pageFrame')).prepend($('preview'));
+}
+function updateOpacity() {
+  const opacity = $('overlayOpacity').value;
+  $('overlayDesign').style.opacity = Number(opacity) / 100;
+  $('opacityValue').value = `${opacity}%`;
+}
+function showResult(data) {
+  if (selectedId !== data.id) setOverlayOffset(0, 0);
+  selectedId = data.id;
+  const validSize = Number.isFinite(data.width) && data.width > 0 && Number.isFinite(data.height) && data.height > 0;
+  const width = validSize ? data.width : 375;
+  const height = validSize ? data.height : 600;
+  $('designFrame').style.width = `${width}px`;
+  $('pageFrame').style.width = `${width}px`;
+  $('overlayFrame').style.width = `${width}px`;
+  $('preview').style.height = `${height}px`;
+  $('preview').src = data.preview;
+  canOverlay = !!data.design && validSize;
+  $('design').hidden = !canOverlay;
+  $('missingDesign').hidden = canOverlay;
+  $('overlayMode').disabled = !canOverlay;
+  $('overlayMode').title = canOverlay ? '' : '该记录缺少设计图或尺寸，无法叠图';
+  if (canOverlay) { $('design').src = data.design; $('overlayDesign').src = data.design; }
+  else { $('design').removeAttribute('src'); $('overlayDesign').removeAttribute('src'); }
+  setComparisonMode(comparisonMode);
+  const quality = data.comparison_hd === true ? ' · 设计图 3×' : data.comparison_hd === false ? ' · 3× 导出失败，使用原图' : '';
+  $('dimensions').textContent = validSize ? `Figma 尺寸 ${width} × ${height} px${quality}` : '历史记录缺少设计尺寸';
+  $('empty').hidden = true; $('comparison').hidden = false; $('comparisonToolbar').hidden = false;
+}
+function clearResult() {
+  selectedId = ''; canOverlay = false; setOverlayOffset(0, 0); setComparisonMode('side');
+  $('preview').removeAttribute('src'); $('design').removeAttribute('src'); $('overlayDesign').removeAttribute('src');
+  $('comparison').hidden = true; $('comparisonToolbar').hidden = true; $('empty').hidden = false; $('dimensions').textContent = '';
+}
+$('sideBySide').addEventListener('click', () => setComparisonMode('side'));
+$('overlayMode').addEventListener('click', () => setComparisonMode('overlay'));
+$('overlayOpacity').addEventListener('input', updateOpacity);
+updateOpacity();
+function message(text, error = false) {
+  $('status').classList.toggle('error', error); $('status').textContent = text;
+}
+async function loadHistory() {
+  try {
+    const res = await fetch('/debug/history', {cache: 'no-store'});
+    if (!res.ok) throw Error('历史记录加载失败');
+    const {items} = await res.json();
+    $('history').replaceChildren(); $('historyCount').textContent = `${items.length} 条`;
+    if (!items.length) {
+      const empty = document.createElement('span'); empty.className = 'history-empty';
+      empty.textContent = '暂无记录，生成成功后会自动保存。'; $('history').append(empty); return;
+    }
+    items.forEach(item => {
+      const row = document.createElement('div'); row.className = 'history-item' + (item.id === selectedId ? ' selected' : '');
+      const open = document.createElement('button'); open.type = 'button'; open.className = 'history-open';
+      const title = document.createElement('strong');
+      try { const u = new URL(item.url); title.textContent = `${u.pathname.split('/').filter(Boolean).pop() || 'Figma'} · ${u.searchParams.get('node-id') || '节点'}`; }
+      catch { title.textContent = 'Figma 设计稿'; }
+      title.title = item.url;
+      const details = document.createElement('span');
+      const date = new Date(item.created_at); const time = isNaN(date) ? '' : date.toLocaleString('zh-CN', {hour12:false});
+      details.textContent = `${time} · ${item.provider === 'openai' ? (item.model || 'AI 模型') : '未启用 AI'}`;
+      open.append(title, details);
+      open.addEventListener('click', async () => {
+        try {
+          const response = await fetch(`/debug/history/${item.id}`, {cache: 'no-store'});
+          const result = await response.json(); if (!response.ok) throw Error(result.error || '记录加载失败');
+          showResult(result); $('url').value = result.url;
+          message('已打开历史记录；生成新页面时使用当前的模型配置。'); await loadHistory();
+        } catch (err) { message(err.message, true); }
+      });
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'history-delete';
+      remove.textContent = '×'; remove.title = '删除记录'; remove.setAttribute('aria-label', '删除此历史记录');
+      remove.addEventListener('click', async () => {
+        if (!confirm('删除这条记录及其生成文件？')) return;
+        try {
+          const response = await fetch(`/debug/history/${item.id}`, {method:'DELETE'});
+          const result = await response.json(); if (!response.ok) throw Error(result.error || '删除失败');
+          if (selectedId === item.id) clearResult();
+          message('历史记录已删除。'); await loadHistory();
+        } catch (err) { message(err.message, true); }
+      });
+      row.append(open, remove); $('history').append(row);
+    });
+  } catch (err) { $('history').textContent = err.message; $('historyCount').textContent = ''; }
+}
+$('provider').addEventListener('change', () => { $('modelFields').hidden = $('provider').value !== 'openai'; });
+$('form').addEventListener('submit', async e => {
+  e.preventDefault(); $('submit').disabled = true; message('正在获取设计稿并生成 HTML，复杂页面可能需要几分钟…');
+  const provider = $('provider').value;
+  try {
+    const res = await fetch('/debug/generate', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:$('url').value.trim(), provider, base_url:$('base').value, model:$('model').value, api_key:$('key').value, json_mode:$('jsonMode').checked})});
+    const data = await res.json(); if (!res.ok) throw Error(data.error || '生成失败');
+    showResult(data);
+    message(provider === 'openai' ? (data.ai_result ? '生成完成，已取得 AI 识别结果。' : '生成完成，但未取得 AI 识别结果；请检查模型配置和服务日志。') : '生成完成。');
+    await loadHistory();
+  } catch (err) { message(err.message, true); } finally { $('submit').disabled = false; }
+});
+loadHistory();
+</script></body></html>

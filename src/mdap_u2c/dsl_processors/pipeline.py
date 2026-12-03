@@ -11,6 +11,7 @@ from fastmcp import Context
 from mdap_u2c.dsl_processors.context import ProcessContext
 from mdap_u2c.dsl_processors.registry import processor_registry
 from mdap_u2c.core import SingletonClass
+from mdap_u2c.dsl_processors.layout import flex_provenance
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ class ProcessorPipeline(metaclass=SingletonClass):
         from mdap_u2c.server import McpContextUtils
         # 主线程事件循环：供工作线程里 run_coroutine_threadsafe 上报 MCP 进度（同步 execute 会阻塞 loop，导致进度协程永远不执行）
         context.shared_data["_mcp_asyncio_loop"] = asyncio.get_running_loop()
+        context.shared_data[flex_provenance.KEY] = flex_provenance.capture(context.dsl.components)
         for i, processor in enumerate(self.processors, 1):
             logger.debug(f"Pipeline step {i}/{len(self.processors)}: {processor.name}")
             try:
@@ -48,6 +50,12 @@ class ProcessorPipeline(metaclass=SingletonClass):
                     # 继续执行下一个处理器
                     logger.warning(f"Continuing pipeline after error")
                     continue
+            finally:
+                snapshot = context.shared_data.get(flex_provenance.KEY, {})
+                if context.tree.root:
+                    flex_provenance.invalidate_changed_tree(snapshot, context.tree)
+                else:
+                    flex_provenance.invalidate_changed_components(snapshot, context.dsl.components)
 
         return context
 

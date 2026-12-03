@@ -1,6 +1,9 @@
 from typing import Optional
+import re
+import msgspec
 from mdap_u2c.models import dsl_model
 from mdap_u2c.enums import dsl_enum
+from mdap_u2c.config.font_config import FontConfig
 
 
 class DslToWebCodeService:
@@ -38,6 +41,9 @@ class DslToWebCodeService:
             html.append(f'        @font-face {{')
             html.append(f'          font-family: "{font_name}";')
             html.append(f'          src: url("./fonts/{font_url}");')
+            font_weight = FontConfig.get_font_weight(font_name)
+            if font_weight is not None:
+                html.append(f'          font-weight: {font_weight};')
             html.append("         }")
 
         html.append("        * { margin: 0; padding: 0; box-sizing: border-box; }")
@@ -58,13 +64,13 @@ class DslToWebCodeService:
         
         return "\n".join(html)
     
-    def _convert_component(self, component: dsl_model.AbstractComponent, indent: int = 0) -> str:
+    def _convert_component(self, component: dsl_model.AbstractComponent, indent: int = 0, *, in_rich_text: bool = False, preserve_whitespace: bool = False, trailing_spaces: int = 0) -> str:
         """转换组件为 HTML"""
         indent_str = " " * indent
         component_type = component.type
         
         if component_type == dsl_enum.ComponentType.TEXT.value:
-            return self._convert_text_component(component, indent)
+            return self._convert_text_component(component, indent, in_rich_text=in_rich_text, preserve_whitespace=preserve_whitespace, trailing_spaces=trailing_spaces)
         elif component_type == dsl_enum.ComponentType.IMAGE.value:
             return self._convert_image_component(component, indent)
         elif component_type == dsl_enum.ComponentType.BR.value:
@@ -84,10 +90,42 @@ class DslToWebCodeService:
         if component.id:
             attrs.append(f'id="{component.id}"')
 
-        style_str = self._build_style(component.style)
+        rich = component.type == dsl_enum.ComponentType.CONTAINER_RICH.value
+        children = component.children or []
+        # 只处理连续的行内文本；列表等结构保留原有渲染逻辑。
+        preserve = rich and all(c.type in (dsl_enum.ComponentType.TEXT.value, dsl_enum.ComponentType.BR.value) for c in children) and self._needs_preserved_whitespace(
+            "".join("\n" if c.type == dsl_enum.ComponentType.BR.value else self._component_text(c) for c in children)
+        )
+        style = self._preserve_whitespace_style(component.style) if preserve else component.style
+        aligned = rich and self._needs_text_box_alignment(style)
+        outer_style, inner_style = self._text_box_styles(style) if aligned else (style, None)
+        style_str = self._build_style(outer_style)
         if style_str:
             attrs.append(f'style="{style_str}"')
         attrs_str = " " + " ".join(attrs) if attrs else ""
+
+        if rich:
+            # 富文本子节点是连续的行内内容，格式化空白会变成可见空格。
+            trailing = [0] * len(children)
+            if (preserve and all(c.type == dsl_enum.ComponentType.TEXT.value for c in children)
+                    and self._collapses_auto_width_trailing_spaces(component, style,
+                        "".join(self._component_text(c) for c in children))):
+                # 尾随空格可能分布在多个样式片段中，按整段而不是单个 span 判断。
+                for i in range(len(children) - 1, -1, -1):
+                    child = children[i]
+                    if child.type != dsl_enum.ComponentType.TEXT.value:
+                        break
+                    text = self._component_text(child)
+                    trailing[i] = len(text) - len(text.rstrip(" "))
+                    if trailing[i] < len(text):
+                        break
+                if any(count and child.style and child.style.white_space not in (None, "normal", "nowrap")
+                       for child, count in zip(children, trailing)):
+                    trailing = [0] * len(children)
+            content = "".join(self._convert_component(child, 0, in_rich_text=True, preserve_whitespace=preserve, trailing_spaces=trailing[i]) for i, child in enumerate(children))
+            if aligned:
+                content = f'<span style="{self._build_style(inner_style)}">{content}</span>'
+            return f"{indent_str}<{tag}{attrs_str}>{content}</{tag}>"
 
         # 处理子组件
         children_html = []
@@ -103,7 +141,7 @@ class DslToWebCodeService:
         else:
             return f"{indent_str}<{tag}{attrs_str}></{tag}>"
     
-    def _convert_text_component(self, component: dsl_model.AbstractComponent, indent: int = 0) -> str:
+    def _convert_text_component(self, component: dsl_model.AbstractComponent, indent: int = 0, *, in_rich_text: bool = False, preserve_whitespace: bool = False, trailing_spaces: int = 0) -> str:
         """转换文本组件"""
         indent_str = " " * indent
 
@@ -112,20 +150,97 @@ class DslToWebCodeService:
         if component.id:
             attrs.append(f'id="{component.id}"')
 
-        style_str = self._build_style(component.style)
+        text = self._component_text(component)
+        preserve = preserve_whitespace if in_rich_text else self._needs_preserved_whitespace(text)
+        # 无显式 white-space 的富文本片段继承容器的值。
+        style = component.style
+        if preserve and (not in_rich_text or (style and style.white_space in ("normal", "nowrap"))):
+            style = self._preserve_whitespace_style(style)
+        if not in_rich_text and preserve and self._collapses_auto_width_trailing_spaces(component, style, text):
+            trailing_spaces = len(text) - len(text.rstrip(" "))
+        aligned = not in_rich_text and self._needs_text_box_alignment(style)
+        outer_style, inner_style = self._text_box_styles(style) if aligned else (style, None)
+        style_str = self._build_style(outer_style)
         if style_str:
             attrs.append(f'style="{style_str}"')
         attrs_str = " " + " ".join(attrs) if attrs else ""
         
         # 获取文本内容
-        text = ""
-        if component.props and hasattr(component.props, "text"):
-            text = str(component.props.text)
-        
         # HTML 转义
-        text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+        def escape(value):
+            return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
+        if trailing_spaces:
+            # 保留字符本身，但避免 pre 将自动宽文本末尾空格计入占宽。
+            text = escape(text[:-trailing_spaces]) + '<span style="white-space: nowrap">' + escape(text[-trailing_spaces:]) + '</span>'
+        else:
+            text = escape(text)
+
+        if aligned:
+            text = f'<span style="{self._build_style(inner_style)}">{text}</span>'
         return f"{indent_str}<span{attrs_str}>{text}</span>"
+
+    @staticmethod
+    def _component_text(component) -> str:
+        return str(component.props.text) if component.props and hasattr(component.props, "text") and component.props.text is not None else ""
+
+    @staticmethod
+    def _collapses_auto_width_trailing_spaces(component, style: Optional[dsl_model.Style], text: str) -> bool:
+        mode = component.text_auto_resize or (component.figma.text_auto_resize if component.figma else None)
+        # 仅在与已确认设计一致的自适应、左对齐、单行情况下折叠尾部；
+        # 固定宽度、截断、右/居中对齐以及多行的尾部语义需要更多设计证据。
+        return (mode == "WIDTH_AND_HEIGHT" and bool(style)
+                and component.style and component.style.white_space == "nowrap"
+                and style.white_space == "pre" and style.width in (None, "auto")
+                and style.max_width is None and style.text_align in (None, "left")
+                and not style.text_overflow and not style.webkit_line_clamp
+                and "\n" not in text and "\r" not in text)
+
+    @staticmethod
+    def _needs_preserved_whitespace(text: str) -> bool:
+        # 不因为末尾空格单独触发：自适应文本框的尾随空格可能只是设计稿
+        # 中未占用布局宽度的内容。中间空格仍需保留，例如叠加数字的占位。
+        content = text.rstrip(" ")
+        return bool(re.search(r" {2,}|(?:^|\n) | (?=\n)", content))
+
+    @staticmethod
+    def _preserve_whitespace_style(style: Optional[dsl_model.Style]) -> dsl_model.Style:
+        result = msgspec.structs.replace(style) if style else dsl_model.Style()
+        if result.white_space == "nowrap":
+            result.white_space = "pre"
+        elif result.white_space in (None, "normal"):
+            result.white_space = "pre-wrap"
+        return result
+
+    @staticmethod
+    def _needs_text_box_alignment(style: Optional[dsl_model.Style]) -> bool:
+        # Figma vertical alignment describes content inside a fixed text box;
+        # CSS vertical-align describes the element's position in an inline line.
+        if not style or style.vertical_align not in ("middle", "bottom"):
+            return False
+        if not isinstance(style.height, str) or not re.fullmatch(r"\s*(?:\d+(?:\.\d+)?|\.\d+)px\s*", style.height):
+            return False
+        if style.display not in (None, "inline", "inline-block", "block", "-webkit-box"):
+            return False
+        # A gradient is clipped to the original element's text; nesting changes it.
+        if style.color and DslToWebCodeService._is_text_gradient(style.color):
+            return False
+        return True
+
+    @staticmethod
+    def _text_box_styles(style: dsl_model.Style):
+        outer = msgspec.structs.replace(style)
+        inner = dsl_model.Style(display=style.display if style.display == "-webkit-box" else "block")
+        for field in ("text_overflow", "overflow", "webkit_line_clamp", "webkit_box_orient"):
+            setattr(inner, field, getattr(style, field, None))
+            setattr(outer, field, None)
+        outer.display = "inline-flex"
+        outer.flex_direction = "column"
+        outer.justify_content = "center" if style.vertical_align == "middle" else "flex-end"
+        outer.vertical_align = None
+        inner.flex_shrink = "0"
+        inner.width = "100%"
+        return outer, inner
     
     def _convert_image_component(self, component: dsl_model.AbstractComponent, indent: int = 0) -> str:
         """转换图片组件"""

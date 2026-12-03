@@ -15,7 +15,22 @@ class TreeExtraInfo(object):
     def __init__(self):
         self.root_width = 0
         self.root_height = 0
+        self.clip_horizontal = False
         self.seq = [0.0]
+
+
+def _has_descendant_within_horizontal_bounds(component, root_width):
+    """A spanning group may still act as the viewport for visible siblings."""
+    for child in getattr(component, 'children', None) or []:
+        if child.layout is not None:
+            x = child.layout.position.x
+            width = child.layout.size.width
+            # 上游图片可能已裁至画板边界，不能把它当作完整可见的证据。
+            if 0 <= x and x + width < root_width - 0.5:
+                return True
+        if _has_descendant_within_horizontal_bounds(child, root_width):
+            return True
+    return False
 
 
 def write_over_screen_flag(componet: AbstractComponent, value):
@@ -59,8 +74,11 @@ def beyond_screen_process(component: AbstractComponent, share_tree_info):
         crop_y1 = -1 * origin_y
         new_height = origin_height + origin_y
         new_y = 0
-    if new_x + new_width > root_width:
-        crop_x2 = root_width - component.layout.position.x
+    # 横跨画板、包含完整可见后代的组继续作为可见区域进行布局；
+    # 部分露出的子项则保留设计尺寸，由根画板裁剪最终显示。
+    if (new_x + new_width > root_width and
+            (not getattr(share_tree_info, 'clip_horizontal', False) or
+             _has_descendant_within_horizontal_bounds(component, root_width))):
         new_width = root_width - new_x
     if new_y + new_height > root_height:
         write_over_screen_flag(component, "bottom")
@@ -196,6 +214,7 @@ def dsl_to_tree(component: AbstractComponent, tree, parent_name, basic_tree_info
     if parent_name is None:
         _bake_empty_container_opacity_to_background(component)
         component = _find_best_root(component, basic_tree_info)
+        basic_tree_info.clip_horizontal = getattr(component.style, 'overflow', None) == 'hidden'
     current_seq = basic_tree_info.seq[0]
     basic_tree_info.seq[0] += 1.0
     if beyond_screen_process(component, basic_tree_info):

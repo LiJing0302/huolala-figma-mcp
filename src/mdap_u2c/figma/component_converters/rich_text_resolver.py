@@ -1,6 +1,7 @@
 from typing import Dict, Any, Optional, List
 
 from mdap_u2c.models import dsl_model
+from mdap_u2c.enums import dsl_enum
 from .style.text_style import TextStyleConverter
 from mdap_u2c.utils.generator_utils import GeneratorUtils
 
@@ -28,7 +29,39 @@ class RichTextResolver:
         )
 
         component.children = cls._resolve_rich_text(node, component_id)
+        cls._fix_oversized_single_line_strut(component)
         return component
+
+    @staticmethod
+    def _fix_oversized_single_line_strut(component: dsl_model.ContainerComponent) -> None:
+        """避免完全由较小字体组成的单行富文本被默认字体撑大行盒。"""
+        style, layout = component.style, component.layout
+        children = component.children
+        if not style or not layout or not layout.size or not children:
+            return
+        if not isinstance(style.line_height, (int, float)) or isinstance(style.line_height, bool):
+            return
+        if any(child.type != dsl_enum.ComponentType.TEXT.value or not child.style for child in children):
+            return
+
+        def px(value):
+            if not isinstance(value, str) or not value.endswith("px"):
+                return None
+            try:
+                return float(value[:-2])
+            except ValueError:
+                return None
+
+        parent_size = px(style.font_size)
+        sizes = [px(child.style.font_size) for child in children]
+        height = layout.size.height
+        if (parent_size is None or not isinstance(height, (int, float)) or height <= 0
+                or any(size is None or size <= 0 for size in sizes)):
+            return
+        largest = max(sizes)
+        # 只有默认字号本身超过设计高度，且所有可见片段能放入时才纠正。
+        if parent_size > height >= largest:
+            style.font_size = f"{largest:g}px"
 
     @classmethod
     def _resolve_rich_text(cls, node: Dict[str, Any], parent_component_id: str) -> List[dsl_model.AbstractComponent]:

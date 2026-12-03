@@ -1026,6 +1026,20 @@ def _try_set_text_nowrap_when_trailing(
         current_node.data.src.style.white_space = "nowrap"
 
 
+def _has_fixed_figma_text_width(component):
+    """Preserve fixed text boxes when their width determines text placement."""
+    figma = getattr(component, "figma", None)
+    sizing = getattr(figma, "layout_sizing_horizontal", None)
+    resize = getattr(figma, "text_auto_resize", None)
+    if sizing == "FILL":
+        return False
+    if resize == "HEIGHT":
+        return True
+    style = getattr(component, "style", None)
+    return (sizing == "FIXED" and resize in (None, "NONE")
+            and getattr(style, "text_align", None) in ("center", "right"))
+
+
 def remove_text_width_in_column(input_tree, current_uid, context_share_data: Optional[Dict[str, Any]] = None):
     """
     根据文本相对父容器的位置，移除文本节点的宽度设置
@@ -1056,6 +1070,12 @@ def remove_text_width_in_column(input_tree, current_uid, context_share_data: Opt
     # 获取父节点
     parent_node = input_tree.parent(current_uid)
     if parent_node is None:
+        return False
+
+    # 保留设计中可确认的固定文本框宽度；水平填充容器仍沿用原有逻辑。
+    # 不删除当前宽度；已有的百分比或 calc 等响应式宽度也无需改写。
+    src = current_node.data.src
+    if _has_fixed_figma_text_width(src):
         return False
 
     _try_set_text_nowrap_when_trailing(input_tree, current_uid, context_share_data)
@@ -1189,6 +1209,8 @@ def remove_text_width_in_row(input_tree, current_uid, context_share_data: Option
     parent_node = input_tree.parent(current_uid)
 
     if current_node.data.src.type != dsl_enum.ComponentType.TEXT and current_node.data.src.type != dsl_enum.ComponentType.CONTAINER_RICH:
+        return False
+    if _has_fixed_figma_text_width(current_node.data.src):
         return False
     if parent_node is not None:
         _try_set_text_nowrap_when_trailing(input_tree, current_uid, context_share_data)

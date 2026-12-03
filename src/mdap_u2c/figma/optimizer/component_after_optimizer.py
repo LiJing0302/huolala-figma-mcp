@@ -147,5 +147,5 @@ class ComponentAfterOptimizer:
     @classmethod
     def _check_width_value_px(cls, width_value: any) -> Optional[common_model.UnitInfo]:
         unit_info = StyleValueUtils.parse_value_and_unit(width_value)
-        if unit_info and isinstance(unit_info, common_model.UnitInfo) and unit_info.unit == "px" and unit_info.value > 0:
+        if unit_info and isinstance(unit_info, common_model.UnitInfo) and unit_info.unit == "px" and unit_info.value >= 0:
             return unit_info

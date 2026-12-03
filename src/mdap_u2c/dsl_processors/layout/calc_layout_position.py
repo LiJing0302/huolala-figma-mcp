@@ -12,6 +12,7 @@ from dns.rdatatype import DS
 
 from mdap_u2c.constant import FIGMA_DESIGN_HEIGHT
 from mdap_u2c.dsl_processors.layout import tree_projection, ai_type_def, calc_list_layout, tree_rebuild, gen_tree
+from mdap_u2c.dsl_processors.layout import flex_provenance
 from mdap_u2c.enums import dsl_enum, common_enum
 from mdap_u2c.utils import component_style_utils
 from mdap_u2c.utils import StyleValueUtils
@@ -221,6 +222,10 @@ def calc_flex_relative_layout(input_tree, parent_node, children_list, context_sh
     if preset_layout_processor.process_preset_grid_layout(input_tree, parent_node,
                                       filter_children_list) and "need_re_calc" not in parent_node.data.extra_dict:
             return
+    if (len(children_list) == len(filter_children_list) == 1 and not bg_image_list
+            and not non_flex_elem_list and not red_point_bubble_list
+            and _try_preserve_single_flex(input_tree, parent_node, filter_children_list[0], context_share_data)):
+        return
     result = _calc_flex_layout(input_tree, parent_node, filter_children_list, context_share_data)
 
     if result is False:
@@ -669,12 +674,14 @@ def _calc_column_horizontal_align(elem, parent_node):
     Returns:
         str or None: 'left', 'right', 或 None (居中)
     """
-    parent_center = parent_node.data.x + parent_node.data.width / 2
+    padding_left, padding_right, _, _ = _get_parent_padding(parent_node)
+    parent_center = (parent_node.data.x + padding_left +
+                     (parent_node.data.width - padding_left - padding_right) / 2)
     elem_center = elem.data.x + elem.data.width / 2
     offset = elem_center - parent_center
     if abs(offset) <= 2:
         return None
-    elif offset >= LEFT_RIGHT_THROLD:
+    elif offset >= LEFT_RIGHT_THROLD or (abs(padding_left - padding_right) > 0.1 and offset > 2):
         return 'right'
     return 'left'
 def _calc_row_gap(parent_node, filtered_children):
@@ -804,6 +811,58 @@ def _calc_unregular_column_layout(input_tree, parent_node, tree_children_list, c
     return True
 
 
+def _try_preserve_single_flex(input_tree, parent_node, child, context_share_data):
+    """Preserve an unchanged source flex, retaining legacy size adjustments.
+
+    Responsive width inference also changes alignment/margins; if it fires, retain
+    the complete legacy result instead of combining two layout strategies.
+    """
+    from mdap_u2c.dsl_processors.layout import preset_layout_processor
+
+    record = (context_share_data or {}).get(flex_provenance.KEY, {}).get(parent_node.data.src.id)
+    parent_data, child_data = parent_node.data, child.data
+    layout = parent_data.src.layout
+    if (not record or child_data.src.id != record[0] or "need_re_calc" in parent_data.extra_dict
+            or layout != record[1] or child_data.src.layout != record[2]
+            or flex_provenance._bounds(parent_data) != flex_provenance._layout_bounds(record[1])
+            or flex_provenance._bounds(child_data) != flex_provenance._layout_bounds(record[2])
+            or not layout or layout.display != dsl_enum.DisplayMode.FLEX or not layout.flexbox
+            or layout.flexbox.direction not in (dsl_enum.FlexDirection.ROW, dsl_enum.FlexDirection.COLUMN)
+            or layout.flexbox.wrap not in (None, dsl_enum.FlexWrap.NOWRAP)
+            or layout.flexbox.align_content is not None
+            or layout.flexbox.align_items is None or layout.flexbox.justify_content is None
+            or child_data.src.style.position in ("absolute", "fixed")):
+        return False
+    child_flex = child_data.src.layout.flexbox
+    # The web Style model does not currently support flex-basis.
+    if child_flex and child_flex.flex_basis is not None:
+        return False
+
+    parent_style, child_style = parent_data.src.style, child_data.src.style
+    parent_padding = {name: getattr(parent_style, name) for name in
+                      ("padding", "padding_top", "padding_right", "padding_bottom", "padding_left")}
+    child_position = {name: getattr(child_style, name) for name in
+                      ("margin", "margin_top", "margin_right", "margin_bottom", "margin_left", "align_self")}
+    width_before = child_style.width
+    edit_width_before = child_data.extra_dict.get("edit_width")
+    _calc_one_elem_flex_layout(input_tree, parent_node, [child], context_share_data)
+    width_inferred = child_data.extra_dict.get("edit_width") != edit_width_before
+    if child_style.width != width_before or (width_inferred and any(
+            getattr(child_style, name) != value for name, value in child_position.items())):
+        return True
+
+    for name, value in child_position.items():
+        setattr(child_style, name, value)
+    for name, value in parent_padding.items():
+        setattr(parent_style, name, value)
+    # Clear any stale inferred flex fields before applying the source as a group.
+    for name in ("flex_direction", "justify_content", "align_items", "flex_wrap", "row_gap", "column_gap"):
+        setattr(parent_style, name, None)
+    preset_layout_processor._apply_preset_container_layout(parent_data)
+    preset_layout_processor._apply_preset_child_layout(child, dsl_enum.DisplayMode.FLEX)
+    return True
+
+
 def _calc_one_elem_flex_layout(input_tree, parent_node, tree_children_list, context_share_data: Optional[Dict[str, Any]] = None):
     parent_node.data.src.style.flex_direction = flex_enum_to_str(dsl_enum.FlexDirection.COLUMN)
     _remove_text_height(input_tree, tree_children_list[0].data.uid, context_share_data)
@@ -923,6 +982,15 @@ def _calc_row_two_children_layout(input_tree, parent_node, tree_children_list, y
         and tree_children_list[0].data.x + tree_children_list[0].data.width / 2 < parent_node.data.x + parent_node.data.width / 2
         and tree_children_list[1].data.x + tree_children_list[1].data.width / 2 > parent_node.data.x + parent_node.data.width / 2
     )
+    # CSS space-between falls back to flex-start when the items do not fit;
+    # in that case preserve the gap measured in the design instead.
+    padding_left, padding_right, _, _ = _get_parent_padding(parent_node)
+    first_data, second_data = tree_children_list[0].data, tree_children_list[1].data
+    design_gap = second_data.x - (first_data.x + first_data.width)
+    available_width = parent_node.data.width - padding_left - padding_right
+    if (use_space_between and design_gap >= 0 and
+            first_data.width + second_data.width + design_gap > available_width + 1):
+        use_space_between = False
     # 特殊 case：左边是小图片(<=18)、右边是文本/富文本、两者间距<=8 时，不使用 SPACE_BETWEEN
     first_elem = tree_children_list[0].data
     second_elem = tree_children_list[1].data

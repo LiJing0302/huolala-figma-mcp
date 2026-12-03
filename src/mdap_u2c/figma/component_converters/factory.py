@@ -132,6 +132,8 @@ class ComponentFactory:
             width=node_rect.width,
             height=node_rect.height,
             font_post_script_name=node.get("style", {}).get("fontPostScriptName", None),
+            text_auto_resize=(node.get("style", {}).get("textAutoResize") or node.get("textAutoResize")) if node.get("type") == "TEXT" else None,
+            layout_sizing_horizontal=node.get("layoutSizingHorizontal") if node.get("type") == "TEXT" else None,
             bounding_box_size=bounding_box_size,
             render_bounds_size=render_bounds_size,
             render_bounds_position=render_bounds_position,

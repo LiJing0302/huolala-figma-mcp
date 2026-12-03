@@ -156,6 +156,8 @@ class TypeResolver:
 
     def _is_merge_node_style_to_parent_node(self) -> bool:
         """判断是否需要把样式合并到父容器中"""
+        if ImageMergeCheck.has_visible_background_blur(self._node):
+            return False
         if self._absolute_render_bounds is None:
             return False
 

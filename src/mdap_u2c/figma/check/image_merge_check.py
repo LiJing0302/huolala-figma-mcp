@@ -27,6 +27,18 @@ class ImageMergeCheck:
         figma_enum.FigmaNodeType.StarNode,
     }
 
+    @staticmethod
+    def has_visible_background_blur(node: Dict[str, Any]) -> bool:
+        """Backdrop effects require the original compositing context, not a flattened icon."""
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            if any(isinstance(effect, dict) and effect.get("type") == "BACKGROUND_BLUR"
+                   and effect.get("visible", True) for effect in current.get("effects", []) or []):
+                return True
+            stack.extend(current.get("children", []) or [])
+        return False
+
     @classmethod
     def check(cls, node: Dict[str, Any]) -> bool:
         """
@@ -44,6 +56,8 @@ class ImageMergeCheck:
         :param node: Figma 节点
         :return: True 表示应该导出为图片，False 表示不应该导出为图片
         """
+        if cls.has_visible_background_blur(node):
+            return False
         node_type = node.get("type", "")
 
         # 4. 检查名称是否包含 icon 且尺寸合适

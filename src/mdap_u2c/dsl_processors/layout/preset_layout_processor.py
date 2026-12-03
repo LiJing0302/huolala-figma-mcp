@@ -2,12 +2,13 @@
 # 处理设计稿中已经计算好的 flex/grid 布局，直接复用而不重新计算
 
 import logging
+import math
 
 import numpy as np
 
 from mdap_u2c.models.dsl_model import Spacing
 from mdap_u2c.enums import dsl_enum
-from mdap_u2c.utils import StyleValueUtils
+from mdap_u2c.utils import StyleValueUtils, component_style_utils
 from mdap_u2c.dsl_processors.layout import ai_type_def
 from mdap_u2c.dsl_processors.layout.layout_constant import ADJUST_WIDTH_MARGIN
 from mdap_u2c.dsl_processors.layout.parent_padding import get_parent_padding
@@ -290,6 +291,50 @@ def _get_container_margin_floats(container_node, parent_node):
     return m_top, m_right, m_bottom, m_left
 
 
+def _can_recalculate_centered_text_padding(input_tree, parent_node, container_node, siblings):
+    """Detect a transparent wrapper whose removal leaves one centered text box."""
+    if len(siblings) != 1 or len(input_tree.children(container_node.identifier)) != 1:
+        return False
+    child = input_tree.children(container_node.identifier)[0]
+    parent, wrapper, text = parent_node.data.src, container_node.data.src, child.data.src
+    layout = parent.layout
+    if (not layout or layout.display != dsl_enum.DisplayMode.FLEX or not layout.flexbox
+            or layout.flexbox.direction != dsl_enum.FlexDirection.COLUMN
+            or layout.flexbox.justify_content != dsl_enum.JustifyContent.CENTER
+            or layout.flexbox.align_items != dsl_enum.AlignItems.CENTER
+            or not layout.padding or not parent.style or not wrapper.style or not text.style
+            or not component_style_utils.is_transparent_container(wrapper)
+            or text.type != dsl_enum.ComponentType.TEXT
+            or wrapper.style.position in ('absolute', 'fixed') or text.style.position in ('absolute', 'fixed')):
+        return False
+    for style in (parent.style, wrapper.style, text.style):
+        if any(getattr(style, name, None) not in (None, '', '0', '0px') for name in
+               ('padding', 'padding_top', 'padding_bottom', 'padding_left', 'padding_right',
+                'margin', 'margin_top', 'margin_bottom', 'margin_left', 'margin_right', 'transform')):
+            return False
+    padding = getattr(wrapper.layout, 'padding', None) if wrapper.layout else None
+    if padding and any(getattr(padding, side, None) not in (None, 0) for side in ('top', 'right', 'bottom', 'left')):
+        return False
+    try:
+        p = [float(getattr(parent_node.data, key)) for key in ('x', 'y', 'width', 'height')]
+        w = [float(getattr(container_node.data, key)) for key in ('x', 'y', 'width', 'height')]
+        c = [float(getattr(child.data, key)) for key in ('x', 'y', 'width', 'height')]
+        pt, pb = float(layout.padding.top or 0), float(layout.padding.bottom or 0)
+    except (TypeError, ValueError, AttributeError):
+        return False
+    if not all(math.isfinite(v) for v in p + w + c + [pt, pb]):
+        return False
+    if p[2] <= 0 or p[3] <= 0 or c[2] <= 0 or c[3] <= 0:
+        return False
+    if any(abs(a - b) > 0.1 for a, b in zip(w, c)):
+        return False
+    dx, dy = c[0] - p[0], c[1] - p[1]
+    if dx < 0 or dy < 0 or dx + c[2] > p[2] or dy + c[3] > p[3]:
+        return False
+    return (abs(2 * dx + c[2] - p[2]) <= 1 and abs(2 * dy + c[3] - p[3]) <= 1
+            and pt >= 0 and pb >= 0 and pt + pb + c[3] > p[3] + 0.1)
+
+
 def fix_preset_layout_on_container_remove(input_tree, container_uid):
     """
     容器删除前，对预设 flex/grid 布局做修复：
@@ -306,7 +351,11 @@ def fix_preset_layout_on_container_remove(input_tree, container_uid):
     siblings = input_tree.children(parent_uid)
 
     # 1. 被删容器是预设 flex/grid 且为唯一子节点时，将其 padding（及 margin 若非空）合并到父容器
-    if  len(siblings) == 1:
+    if _can_recalculate_centered_text_padding(input_tree, parent_node, container_node, siblings):
+        # The source padding cannot contain the observed child box. Recompute
+        # from the surviving text geometry after the wrapper is removed.
+        parent_node.data.src.layout.padding = None
+    elif len(siblings) == 1:
         c_top = c_right = c_bottom = c_left = 0.0
         cont_layout = container_node.data.src.layout
         if cont_layout and cont_layout.padding:

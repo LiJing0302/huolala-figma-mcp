@@ -44,13 +44,15 @@ class UI2CodeService:
     _target_platform: Optional[str] = None
     _mcp_context: Context = None
 
-    def __init__(self, url: str, image_scale: Union[int, List[int]] = 2, target_platform: Optional[str] = None):
+    def __init__(self, url: str, image_scale: Union[int, List[int]] = 2, target_platform: Optional[str] = None,
+                 preserve_homebar: bool = False):
         if not url:
             raise Exception("缺少必填参数: url")
 
         self._url = url
         self._image_scales = _normalize_image_scales(image_scale)
         self._target_platform = target_platform
+        self._preserve_homebar = preserve_homebar
 
     def set_mcp_context(self, mcp_context: Context):
         self._mcp_context = mcp_context
@@ -81,7 +83,8 @@ class UI2CodeService:
         to_dsl_start_time = time.time()
         logger.info(f"[UI2CodeService] figma to dsl start, fileKey: {file_key}, nodeId: {node_id}")
         primary_scale = self._image_scales[0]
-        dsl = FigmaService(url=self._url, file_key=file_key, node_id=node_id, is_export_image=True).to_dsl(image_scale=primary_scale)
+        figma_service = FigmaService(url=self._url, file_key=file_key, node_id=node_id, is_export_image=True)
+        dsl = figma_service.to_dsl(image_scale=primary_scale)
         logger.info(f"[UI2CodeService] figma to dsl finish，耗时: {(time.time() - to_dsl_start_time):.3f}s, fileKey: {file_key}, nodeId: {node_id}")
 
         # ========== 2: DSL 加工层 ==========
@@ -93,6 +96,7 @@ class UI2CodeService:
         
         # 将 image_scale 传递到 shared_data（布局等用主倍数）
         processor_context.shared_data["image_scale"] = self._image_scales[0]
+        processor_context.shared_data["preserve_homebar"] = self._preserve_homebar
         
         # 将 code_type 传递到 shared_data（用于平台特定的处理逻辑）
         if self._target_platform:

@@ -408,7 +408,8 @@ def same_color_with_parent(input_tree,current_uid):
         if container_bg_color is not None and parent_bg_color is not None:
             # 判断背景色是否一致
             if container_bg_color == parent_bg_color:
-                if current_node.data.src.style.border_color is None and current_node.data.src.style.background is None and current_node.data.src.style.box_shadow is None:
+                if (current_node.data.src.style.border_color is None and current_node.data.src.style.background is None
+                        and current_node.data.src.style.box_shadow is None and current_node.data.src.style.backdrop_filter is None):
                     return True
     return False
 
@@ -612,6 +613,8 @@ def is_child_same_with_parent(input_tree,current_id):
     # 只处理容器类型
     if current_node.data.src.type != dsl_enum.ComponentType.CONTAINER:
         return False
+    if current_node.data.src.style.backdrop_filter is not None:
+        return False
     
     # 获取子元素列表
     children_list = input_tree.children(current_id)
@@ -649,6 +652,8 @@ def is_child_same_with_parent(input_tree,current_id):
     return True
 def _is_special_overlap_control(input_tree, current_node, projection_map=None):
     if current_node.data.uid == input_tree.root:
+        return True
+    elif current_node.data.src.style.backdrop_filter is not None:
         return True
     elif component_style_utils.is_redpoint_bubble(current_node.data):
         return True

@@ -4,7 +4,9 @@ Export 服务 - ZIP 打包层
 """
 import asyncio
 import hashlib
+import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -16,6 +18,7 @@ import aiohttp
 from mdap_u2c.config.http_config import get_aiohttp_ssl
 from mdap_u2c.utils.serializer_utils import SerializerUtils
 from mdap_u2c.utils.local_export_http import build_download_url, get_export_dir
+from mdap_u2c.utils.text_spacing_utils import correct_centered_auto_text_spacing
 from mdap_u2c.config.font_config import FontConfig
 
 from mdap_u2c.enums import dsl_enum
@@ -107,6 +110,8 @@ class ExportService:
         self._component_id_to_component = {}
         self._node_id_crop_info = {}
         self._node_id_expand_info = {}
+        self._node_id_root_clip_info = {}
+        self._root_clip_bounds = None
         self._http_session = None
 
     def _get_image_folder_name(self, scale: int, is_primary: bool = False) -> str:
@@ -140,7 +145,8 @@ class ExportService:
             self._generate_dsl_json_file(resource_dir, dsl)
             self._generate_design_png_file(resource_dir, shared_data)
             self._copy_font_files(resource_dir)
-            self._generate_index_html_file(resource_dir, DslToWebCodeService(dsl, self._export_font_map).to_web_code())
+            html = DslToWebCodeService(dsl, self._export_font_map).to_web_code()
+            self._generate_index_html_file(resource_dir, html)
             remove_same_image_resource(resource_dir, self._image_scales)
             zip_path = shutil.make_archive(base_name=temp_dir + "/data",
                                            format="zip",
@@ -160,9 +166,22 @@ class ExportService:
             self._clean_temp_folder(temp_dir)
 
     def _traversal_component(self, dsl: dsl_model.DSL):
-        stack = list(dsl.components or [])
+        # Only use a root clip when the emitted root still has the original bounds.
+        self._root_clip_bounds = None
+        if len(dsl.components or []) == 1:
+            root = dsl.components[0]
+            fi = root.figma
+            if (root.style and root.style.overflow == "hidden" and fi and fi.bounding_box_position
+                    and fi.bounding_box_size and root.layout and root.layout.size
+                    and fi.bounding_box_size.width is not None and fi.bounding_box_size.height is not None
+                    and root.layout.size.width is not None and root.layout.size.height is not None
+                    and abs(root.layout.size.width - fi.bounding_box_size.width) <= 1
+                    and abs(root.layout.size.height - fi.bounding_box_size.height) <= 1):
+                self._root_clip_bounds = (fi.bounding_box_position.x, fi.bounding_box_position.y,
+                                          fi.bounding_box_size.width, fi.bounding_box_size.height)
+        stack = [(component, None) for component in (dsl.components or [])]
         while stack:
-            component = stack.pop()
+            component, parent = stack.pop()
             if not component:
                 continue
 
@@ -172,15 +191,19 @@ class ExportService:
 
             self._check_image_node(component)   # 检测组件是否为图片类型
             self._check_text_node(component)    # 检测文本节点
+            correct_centered_auto_text_spacing(component, parent)
 
             # 清理冗余信息
+            if (component.type in (dsl_enum.ComponentType.TEXT.value, dsl_enum.ComponentType.CONTAINER_RICH.value)
+                    and component.figma and component.figma.text_auto_resize):
+                component.text_auto_resize = component.figma.text_auto_resize
             component.figma = None
             component.layout = None
             component.parent_id = None
             component.extensions = None
 
             if hasattr(component, "children") and isinstance(component.children, list):
-                stack.extend(component.children)
+                stack.extend((child, component) for child in component.children)
 
     async def _prepare_resources(self, resource_dir: str, dsl: dsl_model.DSL):
         if self._http_session is None:
@@ -229,7 +252,9 @@ class ExportService:
                 shutil.copyfile(src, dst)
 
         with ThreadPoolExecutor(max_workers=8) as executor:
-            executor.map(copy_font, self._export_font_map.values())
+            font_files = set(self._export_font_map.values())
+            license_files = {FontConfig.get_font_license(name) for name in font_files}
+            list(executor.map(copy_font, font_files | (license_files - {None})))
 
     async def _export_images_batched(self, file_key: str, scale: int) -> Dict[str, str]:
         """
@@ -344,7 +369,9 @@ class ExportService:
                         image_name = self._get_image_name(component)
                     file_path = f"{image_save_path}/{image_name}"
                     is_success = await self._download_file(image_url, file_path)
-                    if is_success and (node_id in self._node_id_crop_info or node_id in self._node_id_expand_info):
+                    if is_success and node_id in self._node_id_root_clip_info:
+                        await asyncio.to_thread(self._normalize_root_clipped_image, file_path, node_id, scale)
+                    elif is_success and (node_id in self._node_id_crop_info or node_id in self._node_id_expand_info):
                         await asyncio.to_thread(self.edit_image_by_render_bounds, file_path, node_id, scale)
                     if update_component_paths:
                         image_type = self._image_node_id_type_map[node_id]
@@ -368,7 +395,7 @@ class ExportService:
         bb_size = fi.bounding_box_size
         rb_pos = fi.render_bounds_position
         bb_pos = fi.bounding_box_position
-        if not rb_size or not bb_size or not rb_pos:
+        if not rb_size or not bb_size or not rb_pos or not bb_pos:
             return
         rw = rb_size.width if rb_size.width is not None else 0
         rh = rb_size.height if rb_size.height is not None else 0
@@ -376,12 +403,117 @@ class ExportService:
         bh = bb_size.height if bb_size.height is not None else 0
         if rw >= bw and rh >= bh:
             return
+        partial = self._left_clipped_image_canvas(component)
+        if partial:
+            self._node_id_root_clip_info[node_id] = partial
+            return
+        if self._is_root_clipped_full_image(component):
+            # The downloaded full-size image and the CSS box both retain the
+            # original bounds; the root clip supplies the visible intersection.
+            self._node_id_root_clip_info[node_id] = {
+                "bbox": (bw, bh), "render": (rw, rh),
+                "offset": (rb_pos.x - bb_pos.x, rb_pos.y - bb_pos.y),
+            }
+            return
         self._node_id_crop_info[node_id] = {
             "render_bounds_position": {"x": rb_pos.x - bb_pos.x, "y": rb_pos.y - bb_pos.y},
             "render_bounds_size": {"width": rw, "height": rh},
             "bounding_box_size": {"width": bw, "height": bh},
             "control_size": {"width": component.layout.size.width, "height": component.layout.size.height}
         }
+
+    def _left_clipped_image_canvas(self, component: dsl_model.AbstractComponent):
+        """Keep an ancestor-clipped image aligned inside its root-clipped CSS box."""
+        if not self._root_clip_bounds or component.type != dsl_enum.ComponentType.IMAGE.value:
+            return None
+        fi, layout, style = component.figma, component.layout, component.style
+        if not (fi and fi.bounding_box_position and fi.bounding_box_size and fi.render_bounds_position
+                and fi.render_bounds_size and layout and layout.size and style):
+            return None
+        bx, by = fi.bounding_box_position.x, fi.bounding_box_position.y
+        bw, bh = fi.bounding_box_size.width, fi.bounding_box_size.height
+        x, y = fi.render_bounds_position.x, fi.render_bounds_position.y
+        w, h = fi.render_bounds_size.width, fi.render_bounds_size.height
+        root_x, root_y, root_w, root_h = self._root_clip_bounds
+        values = (bx, by, bw, bh, x, y, w, h, layout.size.width, layout.size.height,
+                  root_x, root_y, root_w, root_h)
+        if any(v is None or not math.isfinite(v) for v in values):
+            return None
+        # Restrict this path to an image clipped on the left by the root and
+        # again by an inner clip; the emitted CSS box must match the root crop.
+        left = root_x - bx
+        box_w = bw - left
+        if not (0 < left < bw and bx + bw <= root_x + root_w and by >= root_y
+                and by + bh <= root_y + root_h and w > 0 and h > 0
+                and x >= root_x and y >= by and x + w <= bx + bw + 0.1
+                and y + h <= by + bh + 0.1 and x > root_x + 0.1
+                and abs(layout.size.width - box_w) <= 1 and abs(layout.size.height - bh) <= 1):
+            return None
+        for value, size in ((style.width, box_w), (style.height, bh)):
+            if not isinstance(value, str) or not re.fullmatch(r"\d+(?:\.\d+)?px", value.strip()):
+                return None
+            if abs(float(value.strip()[:-2]) - size) > 1:
+                return None
+        return {"bbox": (box_w, bh), "render": (w, h), "offset": (x - root_x, y - by),
+                "source_bbox": (bw, bh), "source_offset": (left, 0)}
+
+    def _is_root_clipped_full_image(self, component: dsl_model.AbstractComponent) -> bool:
+        if not self._root_clip_bounds or component.type != dsl_enum.ComponentType.IMAGE.value:
+            return False
+        fi, layout, style = component.figma, component.layout, component.style
+        if not (fi and fi.bounding_box_position and fi.bounding_box_size and fi.render_bounds_position
+                and fi.render_bounds_size and layout and layout.size and style):
+            return False
+        bx, by = fi.bounding_box_position.x, fi.bounding_box_position.y
+        bw, bh = fi.bounding_box_size.width, fi.bounding_box_size.height
+        rx, ry, root_w, root_h = self._root_clip_bounds
+        if any(v is None for v in (bx, by, bw, bh, rx, ry, root_w, root_h,
+                                   fi.render_bounds_position.x, fi.render_bounds_position.y,
+                                   fi.render_bounds_size.width, fi.render_bounds_size.height,
+                                   layout.size.width, layout.size.height)):
+            return False
+        if abs(layout.size.width - bw) > 1 or abs(layout.size.height - bh) > 1:
+            return False
+        # The HTML image must actually retain the fixed original dimensions.
+        expected = ((style.width, bw), (style.height, bh))
+        for value, size in expected:
+            if not isinstance(value, str) or not re.fullmatch(r"\d+(?:\.\d+)?px", value.strip()):
+                return False
+            if abs(float(value.strip()[:-2]) - size) > 1:
+                return False
+        ix, iy = max(bx, rx), max(by, ry)
+        iw, ih = min(bx + bw, rx + root_w) - ix, min(by + bh, ry + root_h) - iy
+        if iw <= 0 or ih <= 0 or (iw >= bw - 1 and ih >= bh - 1):
+            return False
+        return all(abs(a - b) <= 1 for a, b in zip(
+            (ix, iy, iw, ih),
+            (fi.render_bounds_position.x, fi.render_bounds_position.y,
+             fi.render_bounds_size.width, fi.render_bounds_size.height)))
+
+    def _normalize_root_clipped_image(self, file_path: str, node_id: str, scale: int) -> None:
+        """Preserve a full export, or place a clipped export in its original box."""
+        from PIL import Image
+        info = self._node_id_root_clip_info[node_id]
+        with Image.open(file_path) as source:
+            image = source.convert("RGBA")
+        full = tuple(round(v * scale) for v in info["bbox"])
+        visible = tuple(round(v * scale) for v in info["render"])
+        matches = lambda actual, expected: all(abs(a - b) <= 1 for a, b in zip(actual, expected))
+        if matches(image.size, full):
+            return
+        if "source_bbox" in info:
+            source_size = tuple(round(v * scale) for v in info["source_bbox"])
+            if matches(image.size, source_size):
+                left, top = (round(v * scale) for v in info["source_offset"])
+                image.crop((left, top, left + full[0], top + full[1])).save(file_path)
+                return
+        if not matches(image.size, visible):
+            logger.warning("图片尺寸与原始或可见区域不匹配: node=%s size=%s", node_id, image.size)
+            return
+        offset = tuple(round(v * scale) for v in info["offset"])
+        canvas = Image.new("RGBA", full, (0, 0, 0, 0))
+        canvas.paste(image, offset)
+        canvas.save(file_path)
 
     def _record_expand_info_if_needed(self, node_id: str, component: dsl_model.AbstractComponent) -> None:
         """当 render_bounds_size > bounding_box_size 时，标记该节点图片可能需要扩展。"""
@@ -421,19 +553,18 @@ class ExportService:
             return f"{name}.png"
 
     def _check_text_node(self, component: dsl_model.AbstractComponent):
-        if not component.is_instance_of(dsl_enum.ComponentType.TEXT):
+        if component.type not in (dsl_enum.ComponentType.TEXT.value, dsl_enum.ComponentType.CONTAINER_RICH.value):
             return
 
         post_script_name = getattr(component.figma, "font_post_script_name", None)
-        if post_script_name is None:
-            return
-
-        if post_script_name not in self._export_font_map:
-            font_file = FontConfig.get_font_file(post_script_name)
+        # 富文本片段由解析器创建，没有独立的 Figma 元数据；字体来自片段样式。
+        font_name = post_script_name or (component.style.font_family if component.style else None)
+        if font_name and font_name not in self._export_font_map:
+            font_file = FontConfig.get_font_file(font_name)
             if font_file:
-                self._export_font_map[post_script_name] = font_file
+                self._export_font_map[font_name] = font_file
 
-        if post_script_name in self._export_font_map:
+        if post_script_name and post_script_name in self._export_font_map:
             component.style.font_family = post_script_name
 
     def _check_image_node(self, component: dsl_model.AbstractComponent):

@@ -42,10 +42,23 @@ class GradientColorResolver:
         colors = []
         outer_opacity = self._paint.get("opacity", 1)
         positions = self._paint.get("gradientHandlePositions", [])
+        # Axis-aligned Figma handles can cover only part of the box. CSS stop
+        # percentages are relative to the entire gradient line, not the handles.
+        linear_range = None
+        if self._gradient_type == "GRADIENT_LINEAR" and len(positions) >= 2:
+            start, end = positions[:2]
+            dx, dy = end['x'] - start['x'], end['y'] - start['y']
+            if abs(dx) < 1e-6 and abs(dy) > 1e-6:
+                linear_range = (start['y'], end['y']) if dy > 0 else (1 - start['y'], 1 - end['y'])
+            elif abs(dy) < 1e-6 and abs(dx) > 1e-6:
+                linear_range = (start['x'], end['x']) if dx > 0 else (1 - start['x'], 1 - end['x'])
         for stop in self._gradient_stops:
             stop_color = stop.get("color", {})
             color = BaseConverter.convert_color(stop_color, outer_opacity * stop_color.get("a", 1))
-            position = stop.get("position", 0) * 100
+            position = stop.get("position", 0)
+            if linear_range:
+                position = linear_range[0] + position * (linear_range[1] - linear_range[0])
+            position *= 100
             colors.append(f"{color} {StyleValueUtils.format_number(position)}%")
         colors_str = ", ".join(colors)
 

@@ -288,6 +288,14 @@ def calc_column_container_padding(parent_node, filtered_children, design_width=N
         padding_top = 0
     if padding_bottom >= ADJUST_WIDTH_MARGIN:
         padding_bottom = 0
+    # A source auto-layout padding can become stale when processing reparents
+    # children. Do not reserve space that overlaps an in-bounds child: in a
+    # column flex container it can shrink small elements (e.g. an indicator) to 0.
+    if filtered_children and padding_bottom > 0:
+        bottom_gap = parent_node.data.y + parent_node.data.height - max(
+            child.data.y + child.data.height for child in filtered_children)
+        if 0 <= bottom_gap < padding_bottom:
+            padding_bottom = bottom_gap
         # 容器宽度 < 阈值时，左右 padding 强制为 0
     if parent_node.data.width < adjust_min:
         padding_left, padding_right = 0, 0

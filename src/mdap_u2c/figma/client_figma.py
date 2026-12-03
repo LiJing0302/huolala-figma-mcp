@@ -76,7 +76,7 @@ class FigmaClient(metaclass=SingletonClass):
 
         return res.get("meta", {}).get("images", {})
 
-    def export_images(self, file_key: str, node_ids: List[str], scale: float = 1) -> dict:
+    def export_images(self, file_key: str, node_ids: List[str], scale: float = 1, *, raise_errors: bool = False) -> dict:
         try:
             params = {
                 "ids": ",".join(node_ids),
@@ -84,7 +84,7 @@ class FigmaClient(metaclass=SingletonClass):
                 "format": "png",
                 "use_absolute_bounds": "true"
             }
-            images = self._request_images(file_key=file_key, params=params)
+            images = self._request_images(file_key=file_key, params=params, raise_errors=raise_errors)
             failed_node_ids = []
             for node_id, image_url in images.items():
                 if image_url is None:
@@ -93,7 +93,7 @@ class FigmaClient(metaclass=SingletonClass):
             if len(failed_node_ids) > 0:
                 params["ids"] = ",".join(failed_node_ids)
                 params["use_absolute_bounds"] = "false"
-                failed_images = self._request_images(file_key=file_key, params=params)
+                failed_images = self._request_images(file_key=file_key, params=params, raise_errors=raise_errors)
                 for node_id, image_url in failed_images.items():
                     if image_url and node_id in images:
                         images[node_id] = image_url
@@ -101,9 +101,11 @@ class FigmaClient(metaclass=SingletonClass):
             return images
         except Exception as e:
             logger.error(f"[figma_client]node is to export image error, file_key: {file_key}, node_ids: {node_ids}, error: {str(e)}")
+            if raise_errors:
+                raise
             return {}
 
-    def _request_images(self, file_key: str, params: Dict[str, Any]) -> dict:
+    def _request_images(self, file_key: str, params: Dict[str, Any], *, raise_errors: bool = False) -> dict:
         query_str = urlencode(params)
         ids_str = params.get("ids", "")
         ids_count = len([x for x in ids_str.split(",") if x.strip()]) if isinstance(ids_str, str) else 0
@@ -123,9 +125,13 @@ class FigmaClient(metaclass=SingletonClass):
             is_err = response.get("err")
             if is_err:
                 logger.error(f"[figma_client]node is to export image error, file_key: {file_key}, params: {query_str}, error: {is_err}")
+                if raise_errors:
+                    raise ValueError("Figma 图片导出接口返回错误")
                 return {}
 
             return response.get("images", {})
         except Exception as e:
             logger.error(f"[figma_client]node is to export image error, file_key: {file_key}, params: {query_str}, error: {str(e)}")
+            if raise_errors:
+                raise
             return {}

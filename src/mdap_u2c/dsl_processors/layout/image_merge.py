@@ -500,6 +500,18 @@ def _save_cropped_image(elem, context_share_data):
     except Exception as e:
         _logger.error(f"截取图片失败: {elem.id}, 错误: {e}")
 VERY_SMALL_SIZE = 20 #之前出现一个竖线和icon的大小是22，所以定20更小的场景就不继续二次判断了。
+
+
+def _has_backdrop_filter_in_subtree(component):
+    stack = [component]
+    while stack:
+        current = stack.pop()
+        if current.style and current.style.backdrop_filter:
+            return True
+        stack.extend(current.children or [])
+    return False
+
+
 def icon_merge(input_component: AbstractComponent, context_share_data):
     if is_rich_text_container(AbstractComponent) :
         return
@@ -507,6 +519,9 @@ def icon_merge(input_component: AbstractComponent, context_share_data):
     for i, elem in enumerate(children_list):
         if len(elem.children) == 0 or elem.layout is None:
             continue
+        elif _has_backdrop_filter_in_subtree(elem):
+            # 烘焙成图片会丢失动态背景，保留路径上的容器并继续处理其他子节点。
+            icon_merge(elem, context_share_data)
         elif component_style_utils.regconize_split_line(elem.layout.size.width, elem.layout.size.height):
             continue
         elif is_text_container(elem, context_share_data) == True:

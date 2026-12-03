@@ -56,7 +56,7 @@ def _figma_nodes_response_cacheable(full_data: dict, node_id: str) -> bool:
 
 
 class FigmaService:
-    _feature_iteration_version: int = 2                                 # 功能迭代版本(该版本会影响缓存的失效策略，如果调整了缓存数据逻辑，需要修改(规则：原有值 + 1))
+    _feature_iteration_version: int = 3                                 # 功能迭代版本(该版本会影响缓存的失效策略，如果调整了缓存数据逻辑，需要修改(规则：原有值 + 1))
     _coordinate: CoordinateResolver = None                              # 坐标系计算对象
     _component_factory: ComponentFactory = None                         # 组件工厂对象
     _image_nodes: List[str] = []                                        # 需要导图片的节点id

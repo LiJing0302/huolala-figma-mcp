@@ -727,11 +727,15 @@ def is_float_bottom_window(input_tree, current_uid, projection_map):
     return True
 
 
-def remove_sys_bar(input_tree, pil_img):
+def remove_sys_bar(input_tree, pil_img, preserve_homebar=False):
     top_bar_height,is_translucent_top_bar = get_top_bar_heigth(pil_img, input_tree)
     have_home_bar, home_bar_id_list, need_crop_home_bar, real_homebar_height = find_homebar_control(
         pil_img,
         input_tree)
+    if preserve_homebar:
+        need_crop_home_bar = False
+        # The downstream bottom-bar algorithm expects the height actually removed.
+        real_homebar_height = 0
 
     new_bg = pil_img
 

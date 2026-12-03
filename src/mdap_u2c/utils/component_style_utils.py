@@ -43,9 +43,14 @@ def is_rich_text_container(elem_src):
 
 
 def have_border(component):
-    if component.style.border_width is not None and  convert_str_to_float(component.style.border_width,0) > 0 and component.style.border_color is not None:
-        return True
-    return False
+    style = component.style
+    if style.border_color is None:
+        return False
+    return any(
+        convert_str_to_float(width if width is not None else (style.border_width or "0"), 0) > 0
+        for width in (style.border_top_width, style.border_right_width,
+                      style.border_bottom_width, style.border_left_width)
+    )
 
 
 def is_text(componnet):
@@ -132,7 +137,9 @@ def is_transparent_container(componnet):
             return False
         if componnet.style.box_shadow is not None:
             return False
-        if componnet.style.border_width is not None and convert_str_to_float(componnet.style.border_width,0) > 0 and componnet.style.border_color is not None:
+        if componnet.style.backdrop_filter is not None:
+            return False
+        if have_border(componnet):
             return False
         if componnet.style.background_color is not None and get_color_alpha(componnet.style.background_color) >= 0.02:
             return False
@@ -142,6 +149,8 @@ def is_transparent_container(componnet):
 # 返回值:
 # 0,不透,1全透 2,半透或者部分区域透明
 def is_transparent_control(current_json):
+    if current_json.type == dsl_enum.ComponentType.CONTAINER and current_json.style.backdrop_filter is not None:
+        return 2
     if current_json.type == dsl_enum.ComponentType.CONTAINER and current_json.style.background is not None:  # 渐变色会有不同背景叠加情况,所以当半透明处理
         return 2
     if  current_json.type == dsl_enum.ComponentType.IMAGE:  # 先假定文本都是透明的.图片场景太多,有半透明,一半区域透明,一半不透明等情况,过于复杂,先当透处理吧

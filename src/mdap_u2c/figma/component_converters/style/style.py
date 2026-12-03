@@ -3,12 +3,16 @@
 负责将 Figma 节点的通用样式信息转换为 DSL Style 对象
 """
 from typing import Dict, Any
+import math
+import logging
 
 from mdap_u2c.models import dsl_model
 from mdap_u2c.enums import dsl_enum, figma_enum
 from .base import BaseConverter
 from mdap_u2c.utils import StyleValueUtils
 from .color_parse_resolver import ColorParseResolver
+
+_logger = logging.getLogger(__name__)
 
 
 class StyleConverter(BaseConverter):
@@ -26,6 +30,7 @@ class StyleConverter(BaseConverter):
         return self
 
     def get_common_style(self) -> dsl_model.Style:
+        self._handle_background_blur()
         if self._component_type == dsl_enum.ComponentType.IMAGE:
             return self._style
 
@@ -38,6 +43,23 @@ class StyleConverter(BaseConverter):
         self._handle_other_style()              # 其他效果
 
         return self._style
+
+    def _handle_background_blur(self):
+        """Convert visible uniform Figma background blurs to CSS backdrop filters."""
+        filters = []
+        for effect in self._node.get("effects", []) or []:
+            if not isinstance(effect, dict) or effect.get("type") != "BACKGROUND_BLUR" or not effect.get("visible", True):
+                continue
+            if effect.get("blurType", "NORMAL") != "NORMAL":
+                _logger.warning("暂不支持渐变背景模糊: node=%s", self._node.get("id"))
+                continue
+            radius = effect.get("radius")
+            if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not math.isfinite(radius) or radius <= 0:
+                continue
+            # Figma Dev Mode 对均匀背景模糊使用一半的 Figma Blur 值。
+            filters.append(f"blur({StyleValueUtils.format_value_with_unit(radius / 2)})")
+        if filters:
+            self._style.backdrop_filter = " ".join(filters)
 
     def _handle_background_style(self):
         """从填充中提取背景信息"""
@@ -75,11 +97,17 @@ class StyleConverter(BaseConverter):
             # 如果没有 strokeWeight，默认使用 1
             stroke_weight = StyleValueUtils.format_value_with_unit(1)
 
-        stroke_align = self._node.get("strokeAlign", "INSIDE")
-        if stroke_align == "OUTSIDE":
-            self._style.border_width = stroke_weight
-        elif stroke_align == "CENTER":
-            self._style.border_width = stroke_weight
+        weights = self._node.get("individualStrokeWeights")
+        sides = ("top", "right", "bottom", "left")
+        if (isinstance(weights, dict) and all(
+            isinstance(weights.get(side), (int, float))
+            and not isinstance(weights.get(side), bool)
+            and math.isfinite(weights[side]) and weights[side] >= 0
+            for side in sides
+        )):
+            for side in sides:
+                setattr(self._style, f"border_{side}_width",
+                        StyleValueUtils.format_value_with_unit(weights[side]))
         else:
             self._style.border_width = stroke_weight
 
@@ -95,6 +123,7 @@ class StyleConverter(BaseConverter):
     def _handle_shadow_style(self):
         """提取阴影效果"""
         shadows = []
+        is_text = self._component_type == dsl_enum.ComponentType.TEXT
         effects = self._node.get("effects", [])
         for effect in effects:
             if not effect.get("visible", True):
@@ -109,9 +138,14 @@ class StyleConverter(BaseConverter):
                 shadows.append(f"{StyleValueUtils.format_value_with_unit(offset_x)} {StyleValueUtils.format_value_with_unit(offset_y)} {StyleValueUtils.format_value_with_unit(radius)} {color}")
 
             elif effect_type == "INNER_SHADOW":
-                shadows.append(f"inset {StyleValueUtils.format_value_with_unit(offset_x)} {StyleValueUtils.format_value_with_unit(offset_y)} {StyleValueUtils.format_value_with_unit(radius)} {color}")
+                # CSS 不支持文字内阴影；box-shadow 会错误地给文字边界画一个矩形。
+                if not is_text:
+                    shadows.append(f"inset {StyleValueUtils.format_value_with_unit(offset_x)} {StyleValueUtils.format_value_with_unit(offset_y)} {StyleValueUtils.format_value_with_unit(radius)} {color}")
 
-        self._style.box_shadow = ", ".join(shadows) if shadows else None
+        if is_text:
+            self._style.text_shadow = ", ".join(shadows) if shadows else None
+        else:
+            self._style.box_shadow = ", ".join(shadows) if shadows else None
 
     def _handle_border_radius(self):
         """处理圆角（包括统一圆角和独立圆角）"""
@@ -132,6 +166,23 @@ class StyleConverter(BaseConverter):
         # 判断rectangle_corner_radii四个角是否都为0
         if all(radius == 0 for radius in rectangle_corner_radii):
             return
+
+        rectangle_corner_radii = list(rectangle_corner_radii)
+        # Large matching radii on one vertical edge describe a pill end in
+        # Figma. CSS instead scales *all* four corners together when that pair
+        # exceeds the height, making an unrelated small corner nearly square.
+        bounds = self._node.get("absoluteBoundingBox") or {}
+        width, height = bounds.get("width"), bounds.get("height")
+        if (len(rectangle_corner_radii) == 4 and isinstance(width, (int, float))
+                and isinstance(height, (int, float)) and width > 0 and height > 0
+                and all(isinstance(r, (int, float)) and r >= 0 for r in rectangle_corner_radii)):
+            for a, b, other_a, other_b in ((1, 2, 0, 3), (0, 3, 1, 2)):
+                if (rectangle_corner_radii[a] == rectangle_corner_radii[b]
+                        and rectangle_corner_radii[a] >= height
+                        and rectangle_corner_radii[other_a] + rectangle_corner_radii[other_b] <= height
+                        and max(rectangle_corner_radii[other_a], rectangle_corner_radii[other_b]) + height / 2 <= width):
+                    rectangle_corner_radii[a] = rectangle_corner_radii[b] = height / 2
+                    break
 
         self._style.border_top_left_radius = StyleValueUtils.format_value_with_unit(rectangle_corner_radii[0])
         self._style.border_top_right_radius = StyleValueUtils.format_value_with_unit(rectangle_corner_radii[1])

@@ -3,6 +3,7 @@ import copy
 
 import treelib
 import logging
+import re
 
 from mdap_u2c.dsl_processors.layout.calc_layout_position import flex_enum_to_str
 from mdap_u2c.enums import dsl_enum
@@ -340,6 +341,62 @@ def write_width_height(parent_data,context_share_data):
         elif parent_data.src.layout is not None and parent_data.src.layout.size.height is not  None:
             parent_data.src.style.height = _to_pt_str(parent_data.src.layout.size.height)
 
+
+_FIXED_PX = re.compile(r"^(?:\d+(?:\.\d+)?|\.\d+)px$")
+
+
+def _preserve_overflowing_flex_sizes(parent_data, children):
+    """在设计坐标确有主轴溢出时，保留固定尺寸 flex 子节点。
+
+    Figma 的裁剪只改变可见区域，不会压缩其他节点。CSS flex 默认收缩
+    则会把超出边界的空间分摊到正常流子节点，破坏它们的位置和间距。
+    仅对坐标证实溢出、尺寸为固定 px 的子节点生成约束；显式弹性设置、
+    自适应尺寸以及绝对定位节点沿用原有语义。
+    """
+    style = parent_data.src.style
+    if style is None or style.display != "flex":
+        return
+    direction = style.flex_direction or "row"
+    if direction not in ("row", "row-reverse", "column", "column-reverse"):
+        return
+    vertical = direction.startswith("column")
+    size_name, pos_name = ("height", "y") if vertical else ("width", "x")
+    parent_size = getattr(style, size_name, None)
+    if not isinstance(parent_size, str) or not (
+            _FIXED_PX.fullmatch(parent_size.strip()) or
+            (not vertical and (parent_size.strip().endswith('%') or parent_size.strip().startswith('calc(')))):
+        return
+    if style.flex_wrap not in (None, "nowrap"):
+        return
+    flowing = []
+    for node, component in children:
+        child_style = component.style
+        if child_style is None or child_style.display == "none" or child_style.position in ("absolute", "fixed"):
+            continue
+        flowing.append((node, component))
+    if not flowing:
+        return
+    start = float(getattr(parent_data, pos_name))
+    end = start + float(getattr(parent_data, size_name))
+    if not any(float(getattr(node.data, pos_name)) < start - 1 or
+               float(getattr(node.data, pos_name)) + float(getattr(node.data, size_name)) > end + 1
+               for node, _ in flowing):
+        return
+    for node, component in flowing:
+        child_style = component.style
+        size = getattr(child_style, size_name, None)
+        layout = getattr(node.data.src, "layout", None)
+        flexbox = getattr(layout, "flexbox", None) if layout else None
+        explicit_shrink = getattr(flexbox, "flex_shrink", None) if flexbox else None
+        source_grow = getattr(flexbox, "flex_grow", None) if flexbox else None
+        if child_style.flex_shrink is None and explicit_shrink is not None:
+            child_style.flex_shrink = str(explicit_shrink)
+        if (child_style.flex_shrink is not None or
+                child_style.flex_grow not in (None, "0", "0.0") or source_grow not in (None, 0) or
+                not isinstance(size, str) or not _FIXED_PX.fullmatch(size.strip())):
+            continue
+        child_style.flex_shrink = "0"
+
 def tree_to_dsl(input_tree, current_uid,context_share_data):
     parent_data = input_tree.get_node(current_uid).data
     if current_uid == input_tree.root:
@@ -361,6 +418,7 @@ def tree_to_dsl(input_tree, current_uid,context_share_data):
     write_width_height(parent_data,context_share_data)
     if len(children_list) != 0:
         child_list = list()
+        child_nodes_and_components = []
         calc_layout_position.calc_flex_relative_layout(input_tree, input_tree.get_node(current_uid), children_list, context_share_data)
         parent_data = input_tree.get_node(current_uid).data
         write_display_flex(parent_data)
@@ -371,6 +429,8 @@ def tree_to_dsl(input_tree, current_uid,context_share_data):
                 continue
             sub_component.parent_id = parent_data.src.id
             child_list.append(sub_component)
+            child_nodes_and_components.append((elem, sub_component))
+        _preserve_overflowing_flex_sizes(parent_data, child_nodes_and_components)
         if len(child_list) > 0:
             image_text_to_container(parent_data, child_list)
             parent_data.src.children = child_list

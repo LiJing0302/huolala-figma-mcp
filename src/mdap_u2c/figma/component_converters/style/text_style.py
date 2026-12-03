@@ -89,7 +89,7 @@ class TextStyleConverter:
             style.white_space = "normal"
             return
         # 宽度随内容生长的文本框在 Figma 里不会换行
-        if node.get("textAutoResize") == "WIDTH_AND_HEIGHT":
+        if (figma_style.get("textAutoResize") or node.get("textAutoResize")) == "WIDTH_AND_HEIGHT":
             style.white_space = "nowrap"
             return
         render_height = NodeBoxUtils.get_node_height_use_bounding(node.get("absoluteRenderBounds"))

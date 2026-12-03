@@ -18,7 +18,8 @@ class RemoveRedundancyProcessor(BaseProcessor):
         logging.info("remove redundancy control.")
         pil_img = context.shared_data["pil_image"]
         input_tree = context.tree
-        new_pil_img, top_bar_height, real_homebar_height, is_translucent_top_bar = find_special_control.remove_sys_bar(input_tree, pil_img)
+        new_pil_img, top_bar_height, real_homebar_height, is_translucent_top_bar = find_special_control.remove_sys_bar(
+            input_tree, pil_img, preserve_homebar=context.shared_data.get("preserve_homebar", False))
         projection_map = remove_redundancy.remove_overlap_control(input_tree)
         context.shared_data["projection_map"] = projection_map
         context.shared_data["pil_image"] = new_pil_img
