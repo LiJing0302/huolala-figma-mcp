@@ -52,7 +52,7 @@ def main():
     os.environ.update(config["env"])
     from mdap_u2c.services.ui2code_service import UI2CodeService
 
-    url, metadata = asyncio.run(UI2CodeService(url=config["url"], target_platform="h5", preserve_homebar=True).run())
+    url, metadata = asyncio.run(UI2CodeService(url=config["url"], target_platform="h5", preserve_homebar=True, preserve_statusbar=True).run())
     comparison_path = Path(config["env"]["MDAP_EXPORT_LOCAL_DIR"]).parent / "design-3x.png"
     diagnostic = {}
     comparison_hd = export_comparison_image(metadata, comparison_path, diagnostic)

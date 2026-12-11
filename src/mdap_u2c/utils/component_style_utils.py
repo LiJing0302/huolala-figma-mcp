@@ -160,6 +160,12 @@ def is_transparent_control(current_json):
             return 2
     elif current_json.type == dsl_enum.ComponentType.TEXT or current_json.type == dsl_enum.ComponentType.CONTAINER_RICH:  # 有些富文本后面有个背景色容器,所以复合文本当半透明处理
         return 2
+    elif (current_json.type == dsl_enum.ComponentType.CONTAINER and have_border(current_json)
+          and current_json.style.background is None and current_json.style.background_image is None
+          and (current_json.style.background_color is None
+               or get_color_alpha(current_json.style.background_color) < 0.02)):
+        # A border paints only its edges; it cannot occlude the whole rectangle.
+        return 2
     elif is_transparent_container(current_json) == True:
         return 1
     return 0

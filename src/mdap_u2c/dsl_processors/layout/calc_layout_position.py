@@ -239,6 +239,10 @@ def calc_flex_relative_layout(input_tree, parent_node, children_list, context_sh
         )
         _logger.warning(f"{parent_node.data.uid}无法计算flex布局,尝试重叠布局或定位")
 
+    if (parent_node.data.src.style.flex_direction == 'column'
+            and parent_node.data.src.style.display in (None, 'flex')):
+        for elem in filter_children_list:
+            _position_clipped_column_child(elem, parent_node)
     _calc_redpoint_relative_layout(input_tree, red_point_bubble_list)  # 处理红点布局算法
 
 
@@ -569,11 +573,50 @@ def _calc_unregular_row_vertical_margins(parent_node, tree_children_list):
     """
     align_items = parent_node.data.src.style.align_items
 
+    if align_items == flex_enum_to_str(dsl_enum.AlignItems.CENTER):
+        # Preserve a small observed offset only when the text line itself has
+        # a known height. Relative positioning does not change sibling layout.
+        parent_style = parent_node.data.src.style
+        _, _, padding_top, padding_bottom = _get_parent_padding(parent_node)
+        parent_height = parent_style.height
+        if (isinstance(parent_height, str)
+                and re.fullmatch(r'\s*\d+(?:\.\d+)?px\s*', parent_height)
+                and abs(_parse_px_value(parent_height) - parent_node.data.height) < 0.1
+                and parent_style.min_height is None and parent_style.max_height is None
+                and abs(padding_top - padding_bottom) < 0.01
+                and not any(getattr(parent_style, name, None) for name in
+                            ('border_width', 'border_top_width', 'border_bottom_width'))):
+            parent_center = parent_node.data.y + parent_node.data.height / 2
+            for elem in tree_children_list:
+                style = elem.data.src.style
+                delta = elem.data.y + elem.data.height / 2 - parent_center
+                if (elem.data.src.type != dsl_enum.ComponentType.TEXT.value
+                        or not (0.5 < abs(delta) <= VERTICAL_EPSILON)
+                        or style.position not in (None, 'relative') or style.top is not None
+                        or style.bottom is not None or style.transform is not None or style.margin is not None
+                        or style.margin_top is not None or style.margin_bottom is not None
+                        or style.align_self not in (None, 'center')
+                        or style.min_height is not None or style.max_height is not None
+                        or '\n' in (getattr(elem.data.src.props, 'text', '') or '')):
+                    continue
+                height = (_parse_px_value(style.height) if isinstance(style.height, str)
+                          and re.fullmatch(r'\s*\d+(?:\.\d+)?px\s*', style.height) else None)
+                line_height = (_parse_px_value(style.line_height) if isinstance(style.line_height, str)
+                               and re.fullmatch(r'\s*\d+(?:\.\d+)?px\s*', style.line_height) else None)
+                if not ((height is not None and abs(height - elem.data.height) < 0.1)
+                        or (style.height is None and line_height is not None
+                            and abs(line_height - elem.data.height) < 0.1
+                            and style.white_space in ('nowrap', 'pre'))):
+                    continue
+                style.position = 'relative'
+                style.top = _to_pt_str(delta)
+
     if align_items == flex_enum_to_str(dsl_enum.AlignItems.FLEX_START):
         _, _, padding_top, _ = _get_parent_padding(parent_node)
 
         for elem in tree_children_list:
             metrics = calc_element_metrics(elem.data, parent_node.data)
+
             current_style = _ensure_margin(elem.data.src)
             # 减去父容器的 padding_top
             effective_margin = metrics.top_margin - padding_top
@@ -684,6 +727,44 @@ def _calc_column_horizontal_align(elem, parent_node):
     elif offset >= LEFT_RIGHT_THROLD or (abs(padding_left - padding_right) > 0.1 and offset > 2):
         return 'right'
     return 'left'
+
+
+def _position_clipped_column_child(elem, parent_node):
+    """Keep a clipped in-flow child's design x coordinate and fixed width."""
+    parent, child = parent_node.data, elem.data
+    parent_style, style = parent.src.style, child.src.style
+    figma = getattr(child.src, 'figma', None)
+    layout = getattr(child.src, 'layout', None)
+    flexbox = getattr(layout, 'flexbox', None)
+    if (parent_style.overflow != 'hidden' or style.position in ('absolute', 'fixed')
+            or style.transform is not None or style.flex_grow not in (None, '0', 0)
+            or getattr(figma, 'layout_sizing_horizontal', None) == 'FILL'
+            or getattr(flexbox, 'flex_grow', None) not in (None, '0', 0)
+            or style.left is not None or style.right is not None or style.margin is not None):
+        return False
+    if (child.x >= parent.x - 0.1
+            and child.x + child.width <= parent.x + parent.width + 0.1):
+        return False
+    # Do not replace explicit responsive sizing or constraints with fixed pixels.
+    if (style.width is not None and not re.fullmatch(r'\s*\d+(?:\.\d+)?px\s*', str(style.width))
+            or style.min_width is not None or style.max_width is not None):
+        return False
+    border_left = 0.0
+    if parent_style.border_style not in (None, 'none', 'hidden'):
+        border = parent_style.border_left_width
+        if border is None:
+            border = parent_style.border_width
+        if border is None or not re.fullmatch(r'\s*(?:\d+(?:\.\d+)?px|0)\s*', str(border)):
+            return False
+        border_left = _parse_px_value(border)
+    padding_left, _, _, _ = _get_parent_padding(parent_node)
+    offset = child.x - parent.x - border_left - padding_left
+    style.width = _to_pt_str(child.width)
+    style.align_self = flex_enum_to_str(dsl_enum.AlignItems.FLEX_START)
+    style.margin_left = _to_pt_str(offset) if abs(offset) >= 0.1 else None
+    style.margin_right = None
+    return True
+
 def _calc_row_gap(parent_node, filtered_children):
       row_gap_value = parent_node.data.src.style.row_gap
       if row_gap_value is not None:
@@ -794,6 +875,11 @@ def _calc_unregular_column_layout(input_tree, parent_node, tree_children_list, c
             current_style = _ensure_margin(elem.data.src)
             metrics = calc_element_metrics(elem.data, parent_node.data)
 
+            # Preserve the anchored edge of a deliberately wider child.
+            if (elem.data.width > parent_node.data.width + 1.1
+                    and abs(metrics.left_margin - padding_left) <= 1.1):
+                align_direction = 'left'
+
             # 如果父容器设置了 padding，计算 margin 时需要减去 padding
             # 使用之前计算好的 padding 值
             effective_left_margin = max(0, metrics.left_margin - padding_left)
@@ -901,7 +987,11 @@ def _calc_one_elem_flex_layout(input_tree, parent_node, tree_children_list, cont
     margin_bottom = parent_node.data.y + parent_node.data.height - child_elem.data.y - child_elem.data.height
     margin_top = child_elem.data.y - parent_node.data.y
 
-    if abs(child_elem.data.y + child_elem.data.height / 2 - parent_node.data.y - parent_node.data.height / 2) <= 1 and abs(
+    if _is_equal_height_text_in_symmetric_border(parent_node, child_elem, padding_top, padding_bottom):
+        parent_node.data.src.style.justify_content = flex_enum_to_str(dsl_enum.JustifyContent.CENTER)
+        child_elem.data.src.style.margin_top = None
+        child_elem.data.src.style.margin_bottom = None
+    elif abs(child_elem.data.y + child_elem.data.height / 2 - parent_node.data.y - parent_node.data.height / 2) <= 1 and abs(
         child_elem.data.y - parent_node.data.y) > 0:
         parent_node.data.src.style.justify_content = flex_enum_to_str(dsl_enum.JustifyContent.CENTER)
     elif abs(margin_bottom) <= abs(margin_top):  # 有子节点超出父节点的情况
@@ -912,6 +1002,29 @@ def _calc_one_elem_flex_layout(input_tree, parent_node, tree_children_list, cont
         parent_node.data.src.style.justify_content = flex_enum_to_str(dsl_enum.JustifyContent.FLEX_START)
         effective_margin =  margin_top - padding_top
         child_elem.data.src.style.margin_top = _to_pt_str(effective_margin) if abs(effective_margin) >= 0.1 else None
+
+
+def _is_equal_height_text_in_symmetric_border(parent, child, padding_top, padding_bottom):
+    """Center an equal-height line on the border box, not its inner edge."""
+    p, c = parent.data, child.data
+    ps, cs = p.src.style, c.src.style
+    if (c.src.type != dsl_enum.ComponentType.TEXT.value or ps.border_style != 'solid'
+            or abs(c.y - p.y) > .01 or abs(c.height - p.height) > .01
+            or padding_top != padding_bottom or padding_top != 0
+            or cs.white_space not in ('nowrap', 'pre')
+            or any(getattr(cs, field, None) is not None for field in
+                   ('position', 'top', 'bottom', 'transform', 'margin', 'margin_top', 'margin_bottom'))
+            or ps.min_height is not None or ps.max_height is not None
+            or cs.min_height is not None or cs.max_height is not None):
+        return False
+    def fixed_px(value):
+        return _parse_px_value(value) if isinstance(value, str) and re.fullmatch(r'\s*\d+(?:\.\d+)?px\s*', value) else None
+    height, line_height = fixed_px(ps.height), fixed_px(cs.line_height)
+    if height is None or line_height is None or abs(height - p.height) > .01 or abs(line_height - c.height) > .01:
+        return False
+    top = fixed_px(ps.border_top_width if ps.border_top_width is not None else ps.border_width)
+    bottom = fixed_px(ps.border_bottom_width if ps.border_bottom_width is not None else ps.border_width)
+    return top is not None and bottom is not None and top > 0 and abs(top - bottom) < .001
 
 # ============================================================================
 # 布局策略函数
@@ -1008,6 +1121,30 @@ def _calc_row_two_children_layout(input_tree, parent_node, tree_children_list, y
         if is_small_image_left and is_text_right and vision_space_gap <= 8:
             use_space_between = False
 
+    # A truncated FILL text box ending at the content edge is a flexible item,
+    # not an intrinsically sized item separated by space-between.  Require a
+    # small measured gap and matching content edges to avoid changing other
+    # two-item rows after tree restructuring.
+    figma = getattr(second_src, 'figma', None)
+    second_style = getattr(second_src, 'style', None)
+    fill_text = (
+        use_space_between and first_src is not None and second_src is not None
+        and second_src.type == dsl_enum.ComponentType.TEXT.value
+        and getattr(figma, 'layout_sizing_horizontal', None) == 'FILL'
+        and second_style is not None and second_style.text_overflow == 'ellipsis'
+        and second_style.white_space == 'nowrap'
+        and 0 <= design_gap <= 8
+        and abs(first_data.x - (parent_node.data.x + padding_left)) <= 0.5
+        and abs(second_data.x + second_data.width -
+                (parent_node.data.x + parent_node.data.width - padding_right)) <= 0.5
+    )
+    if fill_text:
+        use_space_between = False
+        second_style.flex_grow = '1'
+        second_style.min_width = '0px'
+        first_src.style.flex_shrink = '0'
+        parent_node.data.src.style.column_gap = None
+
     if use_space_between:
         parent_node.data.src.style.justify_content = flex_enum_to_str(dsl_enum.JustifyContent.SPACE_BETWEEN)
         # 设置左右边距（需要减去父容器的 padding）
@@ -1083,6 +1220,31 @@ def _calc_center_with_absolute_layout(input_tree, parent_node, tree_children_lis
     
     # 获取父容器的 padding，绝对定位需要考虑 padding
     padding_left, padding_right, padding_top, _ = _get_parent_padding(parent_node)
+
+    # A Figma child can be centered on the outer frame even when its content
+    # padding is asymmetric. CSS flex centering uses the content box, so
+    # compensate only for a strictly outer-centered, unmodified flex item.
+    centered_elem = tree_children_list[0] if first_is_center else tree_children_list[1]
+    centered_style = centered_elem.data.src.style
+    parent_style = parent_node.data.src.style
+    parent_center = parent_node.data.x + parent_node.data.width / 2
+    child_center = centered_elem.data.x + centered_elem.data.width / 2
+    horizontal_margin_fields = ('margin', 'margin_left', 'margin_right', 'transform')
+    border_fields = ('border_width', 'border_left_width', 'border_right_width')
+    source_layout = getattr(centered_elem.data.src, 'layout', None)
+    source_flex = getattr(source_layout, 'flexbox', None)
+    delta = padding_right - padding_left
+    if (abs(delta) >= 0.1 and abs(child_center - parent_center) <= 0.1
+            and centered_elem.data.width + abs(delta) <= parent_node.data.width - padding_left - padding_right + 0.1
+            and centered_style.position not in ('absolute', 'fixed')
+            and centered_style.flex_grow in (None, '0', '0.0')
+            and getattr(source_flex, 'flex_grow', None) in (None, 0)
+            and all(getattr(centered_style, name, None) in (None, '', '0', '0px') for name in horizontal_margin_fields)
+            and all(getattr(parent_style, name, None) in (None, '', '0', '0px') for name in border_fields)):
+        if delta > 0:
+            centered_style.margin_left = _to_pt_str(delta)
+        else:
+            centered_style.margin_right = _to_pt_str(-delta)
     
     # 减去父容器的 padding_top
     effective_top_margin = max(0, absolute_metrics.top_margin - padding_top)
@@ -1128,17 +1290,21 @@ def _calc_row_uniform_spacing(parent_node, tree_children_list, margin_x_list):
     """
     计算均匀间距的行布局 (space-around 或 space-between)
     """
-    left_offset, right_offset, is_equal = calc_first_last_metrics(
+    left_offset, right_offset, _ = calc_first_last_metrics(
         tree_children_list, parent_node.data)
-    
-    # 判断使用 space-around 还是 space-between
-    if is_equal and abs(left_offset * 2 - margin_x_list[0]) <= 1:
+    # Flex distributes free space inside the padding box. Figma coordinates
+    # measure from the outer edge, so compare content-edge offsets here.
+    padding_left, padding_right, _, _ = _get_parent_padding(parent_node)
+    effective_left = left_offset - padding_left
+    effective_right = right_offset - padding_right
+    if (effective_left >= 0 and effective_right >= 0
+            and abs(effective_left - effective_right) <= EPSILON
+            and abs(effective_left * 2 - margin_x_list[0]) <= 1):
         parent_node.data.src.style.justify_content = flex_enum_to_str(dsl_enum.JustifyContent.SPACE_AROUND)
     else:
         parent_node.data.src.style.justify_content = flex_enum_to_str(dsl_enum.JustifyContent.SPACE_BETWEEN)
         if left_offset != 0 or right_offset != 0:
             # 减去父容器的 padding，margin 为相对父内容区的有效值
-            padding_left, padding_right, _, _ = _get_parent_padding(parent_node)
             margin0 = _ensure_margin(tree_children_list[0].data.src)
             effective_left_margin = max(0, left_offset - padding_left)
             margin0.margin_left = _to_pt_str(effective_left_margin) if effective_left_margin > 0 else None
@@ -1497,6 +1663,36 @@ def _calc_grid_layout_strategy(input_tree, parent_node, tree_children_list, cont
     use_grid_layout = (not is_transparent) and is_left_right_equal and column_gap_mode >= 3
     
     if use_grid_layout:
+        # Equal tracks cannot represent heterogeneous columns or shifted rows.
+        # Preserve the coordinates for small, fixed-size irregular groups.
+        first_width = tree_children_list[0].data.width
+        irregular = any(abs(elem.data.width - first_width) > 2 for elem in tree_children_list)
+        figma = getattr(parent_node.data.src, 'figma', None)
+        if (irregular and len(tree_children_list) <= 8
+                and parent_node.data.width <= 200 and parent_node.data.height <= 200
+                and getattr(figma, 'layout_sizing_horizontal', None) != 'FILL'
+                # Absolute children do not contribute to intrinsic height. Only
+                # use this fallback when the parent already has its design size.
+                and isinstance(parent_style.height, str)
+                and re.fullmatch(r'\s*\d+(?:\.\d+)?px\s*', parent_style.height)
+                and abs(_parse_px_value(parent_style.height) - parent_node.data.height) < 0.1
+                and not (parent_style.width and ('%' in parent_style.width or 'calc(' in parent_style.width))
+                and all(0 <= elem.data.x - parent_node.data.x <= parent_node.data.width - elem.data.width + 0.1
+                        and 0 <= elem.data.y - parent_node.data.y <= parent_node.data.height - elem.data.height + 0.1
+                        for elem in tree_children_list)
+                and not any(getattr(parent_style, k, None) for k in
+                            ('border_width', 'border_top_width', 'border_left_width'))):
+            parent_style.position = parent_style.position or 'relative'
+            parent_style.display = 'block'
+            for elem in tree_children_list:
+                child = elem.data.src.style
+                child.position = 'absolute'
+                child.left = _to_pt_str(elem.data.x - parent_node.data.x)
+                child.top = _to_pt_str(elem.data.y - parent_node.data.y)
+                child.right = child.bottom = None
+                child.margin = child.margin_left = child.margin_right = None
+                child.margin_top = child.margin_bottom = None
+            return True
         # 使用 display: grid 布局
         parent_style.display = flex_enum_to_str(dsl_enum.DisplayMode.GRID)
         # 获取第一个元素的宽度作为固定列宽

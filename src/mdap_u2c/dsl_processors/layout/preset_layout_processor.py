@@ -273,6 +273,22 @@ def _get_container_margin_floats(container_node, parent_node):
     if not (container_node and container_node.data and parent_node and parent_node.data):
         return m_top, m_right, m_bottom, m_left
     padding_left, padding_right, padding_top, padding_bottom = get_parent_padding(parent_node)
+    # At this stage original padding often exists only in layout; style is
+    # populated later.  Treating it as zero counts that padding a second time
+    # when the wrapper is removed.
+    parent_src = getattr(parent_node.data, 'src', None)
+    style = getattr(parent_src, 'style', None)
+    layout = getattr(parent_src, 'layout', None)
+    padding = getattr(layout, 'padding', None)
+    if (padding and style and not any(getattr(style, name, None) not in (None, '') for name in
+            ('padding', 'padding_left', 'padding_right', 'padding_top', 'padding_bottom'))):
+        try:
+            padding_left = float(padding.left or 0)
+            padding_right = float(padding.right or 0)
+            padding_top = float(padding.top or 0)
+            padding_bottom = float(padding.bottom or 0)
+        except (TypeError, ValueError):
+            return m_top, m_right, m_bottom, m_left
     try:
         parent_x = float(parent_node.data.x)
         parent_y = float(parent_node.data.y)

@@ -109,8 +109,9 @@ class FigmaClient(metaclass=SingletonClass):
         query_str = urlencode(params)
         ids_str = params.get("ids", "")
         ids_count = len([x for x in ids_str.split(",") if x.strip()]) if isinstance(ids_str, str) else 0
-        # ids 个数 > 1 时不重试，且超时 15 秒
-        timeout = 15
+        # 单节点可能是复杂长画板，Figma 渲染通常比批量小图更耗时。
+        # 批量图片保持原来的超时与重试策略。
+        timeout = 15 if ids_count > 1 else 60
         client = self.client
         if ids_count > 1:
             client = HttpUtils(

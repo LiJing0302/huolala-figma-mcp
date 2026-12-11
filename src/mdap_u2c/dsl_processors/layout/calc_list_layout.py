@@ -399,6 +399,10 @@ def regularization_horizon_list_size(input_tree, container_id):  # 水平列表�
     if ( abs((numpy.mean(x_center_margin) - numpy.median(x_center_margin))) <= 1 and len(width_list) >= 3):
         max_height = numpy.max(height_list)
         max_width = numpy.max(width_list)
+        # Unequal columns (e.g. label / date / weekday) are not equal-size
+        # list items. Expanding them would overlap adjacent content.
+        if max(width_list) - min(width_list) > 2:
+            return
         max_y = numpy.max(y_bottom_list)
         min_y = max_y - max_height
         for i, elem in enumerate(flex_list):

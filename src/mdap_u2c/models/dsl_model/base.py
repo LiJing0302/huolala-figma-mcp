@@ -121,6 +121,7 @@ class Style(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
     letter_spacing: Optional[str] = None                # 字间距（如 "2px", "0.1em", "normal"）
     text_indent: Optional[str] = None                   # 首行缩进（如 "2em", "50%", "10px"）
     text_shadow: Optional[str] = None                   # 文字阴影
+    webkit_text_stroke: Optional[str] = None            # 文字描边（宽度和颜色）
 
     text_align: Optional[str] = None                    # 文本水平对齐方式，支持 "left" | "center" | "right" | "justify"
     vertical_align: Optional[str] = None                # 文本垂直对齐方式，支持 "top" | "middle" | "bottom" | "baseline" | "sub" | "super" | 长度值或百分比（如 "10px", "50%"）
@@ -145,6 +146,8 @@ class Style(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
 
     # ===== 边框 =====
     border_color: Optional[str] = None                  # 边框颜色，支持颜色值（如 "#ff0000", "rgb(255,0,0)"）或关键字，注意：可能存在渐变色值
+    outline: Optional[str] = None                       # 不占布局空间的轮廓
+    outline_offset: Optional[str] = None
     border_style: Optional[str] = None                  # 边框样式，支持 "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" | "none" | "hidden"
     border_width: Optional[str] = None                  # 边框宽度，支持字符串值（如 "1px", "thin", "medium", "thick"）
     border_top_width: Optional[str] = None              # 上边框宽度，支持字符串值（如 "1px", "thin", "medium", "thick"）
@@ -232,6 +235,7 @@ class FigmaInfo(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
     name: Optional[str] = None                      # figma组件名称
     node_id: Optional[str] = None                   # figma nodeId
     type: Optional[str] = None                      # figma nodeType
+    stroke_align: Optional[str] = None              # Figma 描边相对原始边界的位置
     width: Optional[int] = None                     # figma width(原始值)
     height: Optional[int] = None                    # figma height(原始值)
     font_post_script_name: Optional[str] = None     # figma font_post_script_name(用于字体导出)

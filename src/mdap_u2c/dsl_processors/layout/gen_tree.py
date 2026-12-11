@@ -272,6 +272,40 @@ def _mark_parent_split_line(uiTree, parentNodeName, node1):
         parent_node.data.extra_dict["have_vertical_line"] = 1
 
 
+def _rounded_clip_would_hide_sibling(container, child):
+    """Rectangular containment must not turn a sibling into a clipped child."""
+    import math
+    src, child_src = container.src, child.src
+    if not src or not child_src or not getattr(src, 'parent_id', None) or src.parent_id != getattr(child_src, 'parent_id', None):
+        return False
+    style = src.style
+    if not style or style.overflow != 'hidden':
+        return False
+    value = style.border_radius
+    if not isinstance(value, str):
+        return False
+    try:
+        if value.endswith('px'):
+            radius = float(value[:-2])
+        elif value.endswith('%') and abs(container.width - container.height) < 0.1:
+            radius = float(value[:-1]) * container.width / 100
+        else:
+            return False
+        radius = min(radius, container.width / 2, container.height / 2)
+    except ValueError:
+        return False
+    if radius <= 0:
+        return False
+    # A point inside the rectangular bounds may still be outside a rounded corner.
+    for x in (child.x, child.x + child.width):
+        for y in (child.y, child.y + child.height):
+            cx = min(max(x, container.x + radius), container.x + container.width - radius)
+            cy = min(max(y, container.y + radius), container.y + container.height - radius)
+            if math.hypot(x - cx, y - cy) > radius + 0.1:
+                return True
+    return False
+
+
 def gen_sub_tree(ui_elem, uiTree, parentNodeName):
         branchList = uiTree.children(parentNodeName)
         if len(branchList) == 0:
@@ -283,6 +317,10 @@ def gen_sub_tree(ui_elem, uiTree, parentNodeName):
                 node1 = ui_elem
                 node2 = elem2.data
                 result = judge_box(node1, node2)
+                if result == 3 and _rounded_clip_would_hide_sibling(node2, node1):
+                    result = 0.5
+                elif result == 2 and _rounded_clip_would_hide_sibling(node1, node2):
+                    result = 0.5
                 if (result == 0):
                     if (j == len(branchList) - 1):
                         uiTree.create_node(node1.uid, node1.uid, parent=parentNodeName, data=node1)
@@ -367,6 +405,10 @@ def process_overlapped_control(input_tree, node1, node2):
 
 def compare_move_control(input_tree, node1, node2):
     result = judge_box(node1, node2)
+    if result == 3 and _rounded_clip_would_hide_sibling(node2, node1):
+        result = 0.5
+    elif result == 2 and _rounded_clip_would_hide_sibling(node1, node2):
+        result = 0.5
     if result == 2:
         process_overlapped_control(input_tree, node1, node2)
     elif result == 3:

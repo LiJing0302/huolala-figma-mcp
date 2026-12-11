@@ -169,7 +169,18 @@ class RichTextResolver:
             })
         
         # 构建组件列表（处理列表分组和嵌套）
-        return cls._build_components_from_lines(parsed_lines, generator, parent_component_id)
+        components = cls._build_components_from_lines(parsed_lines, generator, parent_component_id)
+        # Figma's simple ordered list text starts 1.5 em from the text box.
+        # Keep nested and mixed-style lists on the existing fallback until
+        # their per-level indentation can be measured independently.
+        for component in components:
+            if (component.type == dsl_enum.ComponentType.ORDERED_LIST
+                    and not character_style_overrides
+                    and len({line['indentation'] for line in parsed_lines if line['line_type'] == 'ORDERED'}) == 1
+                    and isinstance(default_style.get('fontSize'), (int, float))
+                    and default_style['fontSize'] > 0):
+                component.style.padding_inline_start = '1.5em'
+        return components
 
     @classmethod
     def _split_into_lines(
@@ -385,9 +396,13 @@ class RichTextResolver:
         parent_component_id: str
     ) -> dsl_model.TextComponent:
         # 构建DSL Style对象
+        fragment_style = TextStyleConverter.get_style_with_style(dsl_model.Style(), figma_style)
+        # Figma's textAlignVertical aligns the whole text box, not individual
+        # inline runs. Applying it to every span changes the browser line box.
+        fragment_style.vertical_align = None
         return dsl_model.TextComponent(
             id=generator.generate_component_id(),
             parent_id=parent_component_id,
-            style=TextStyleConverter.get_style_with_style(dsl_model.Style(), figma_style),
+            style=fragment_style,
             props=dsl_model.TextComponentProps(text=text)
         )

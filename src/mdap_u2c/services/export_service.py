@@ -192,6 +192,7 @@ class ExportService:
             self._check_image_node(component)   # 检测组件是否为图片类型
             self._check_text_node(component)    # 检测文本节点
             correct_centered_auto_text_spacing(component, parent)
+            self._preserve_outside_rectangle_stroke(component, parent)
 
             # 清理冗余信息
             if (component.type in (dsl_enum.ComponentType.TEXT.value, dsl_enum.ComponentType.CONTAINER_RICH.value)
@@ -204,6 +205,37 @@ class ExportService:
 
             if hasattr(component, "children") and isinstance(component.children, list):
                 stack.extend((child, component) for child in component.children)
+
+    @staticmethod
+    def _preserve_outside_rectangle_stroke(component, parent):
+        """Paint a simple Figma outside stroke without moving its geometric box."""
+        fi, style, layout = component.figma, component.style, component.layout
+        if (parent is None or component.type != dsl_enum.ComponentType.CONTAINER.value
+                or not fi or fi.type != 'RECTANGLE' or fi.stroke_align != 'OUTSIDE'
+                or not style or not layout or not layout.size or not fi.bounding_box_size
+                or getattr(component, 'children', None)
+                or style.background is not None or style.background_color is not None
+                or style.background_image is not None or style.box_shadow is not None
+                or style.outline is not None or style.border_style != 'solid'
+                or not style.border_color or style.border_color.startswith('background_')
+                or any(getattr(style, 'border_' + side + '_width') is not None
+                       for side in ('top', 'right', 'bottom', 'left'))
+                or not isinstance(style.border_width, str)
+                or not re.fullmatch(r'\s*(?:\d+(?:\.\d+)?|\.\d+)px\s*', style.border_width)):
+            return
+        dimensions = (layout.size.width, layout.size.height,
+                      fi.bounding_box_size.width, fi.bounding_box_size.height)
+        if (any(v is None or not math.isfinite(v) for v in dimensions)
+                or abs(dimensions[0] - dimensions[2]) > 0.1
+                or abs(dimensions[1] - dimensions[3]) > 0.1):
+            return
+        width = style.border_width.strip()
+        if float(width[:-2]) <= 0:
+            return
+        style.box_shadow = f'0 0 0 {width} {style.border_color}'
+        style.border_width = None
+        style.border_style = None
+        style.border_color = None
 
     async def _prepare_resources(self, resource_dir: str, dsl: dsl_model.DSL):
         if self._http_session is None:
@@ -407,6 +439,13 @@ class ExportService:
         if partial:
             self._node_id_root_clip_info[node_id] = partial
             return
+        full_box = self._fixed_image_box_canvas(component)
+        if full_box:
+            # The CSS image still occupies its original box.  Cropping the
+            # downloaded pixels to render bounds would make object-fit scale
+            # those pixels back up into that box; let the ancestor clip instead.
+            self._node_id_root_clip_info[node_id] = full_box
+            return
         if self._is_root_clipped_full_image(component):
             # The downloaded full-size image and the CSS box both retain the
             # original bounds; the root clip supplies the visible intersection.
@@ -421,6 +460,34 @@ class ExportService:
             "bounding_box_size": {"width": bw, "height": bh},
             "control_size": {"width": component.layout.size.width, "height": component.layout.size.height}
         }
+
+    @staticmethod
+    def _fixed_image_box_canvas(component: dsl_model.AbstractComponent):
+        """Match a fixed original image box whose visible bounds are smaller."""
+        if component.type != dsl_enum.ComponentType.IMAGE.value:
+            return None
+        fi, layout, style = component.figma, component.layout, component.style
+        if not (fi and fi.bounding_box_position and fi.bounding_box_size and fi.render_bounds_position
+                and fi.render_bounds_size and layout and layout.size and style):
+            return None
+        bx, by = fi.bounding_box_position.x, fi.bounding_box_position.y
+        bw, bh = fi.bounding_box_size.width, fi.bounding_box_size.height
+        rx, ry = fi.render_bounds_position.x, fi.render_bounds_position.y
+        rw, rh = fi.render_bounds_size.width, fi.render_bounds_size.height
+        values = (bx, by, bw, bh, rx, ry, rw, rh, layout.size.width, layout.size.height)
+        if any(v is None or not math.isfinite(v) for v in values):
+            return None
+        if not (bw > 0 and bh > 0 and rw > 0 and rh > 0
+                and rx >= bx - 0.1 and ry >= by - 0.1
+                and rx + rw <= bx + bw + 0.1 and ry + rh <= by + bh + 0.1
+                and abs(layout.size.width - bw) <= 1 and abs(layout.size.height - bh) <= 1):
+            return None
+        for value, size in ((style.width, bw), (style.height, bh)):
+            if not isinstance(value, str) or not re.fullmatch(r"\d+(?:\.\d+)?px", value.strip()):
+                return None
+            if abs(float(value.strip()[:-2]) - size) > 1:
+                return None
+        return {"bbox": (bw, bh), "render": (rw, rh), "offset": (rx - bx, ry - by)}
 
     def _left_clipped_image_canvas(self, component: dsl_model.AbstractComponent):
         """Keep an ancestor-clipped image aligned inside its root-clipped CSS box."""

@@ -90,6 +90,13 @@ def calc_image_similarity(img1: np.ndarray, img2: np.ndarray) -> float:
         h1, w1 = img1.shape[:2]
         h2, w2 = img2.shape[:2]
 
+        # A tiny difference in alpha can be the entire rounded edge or a
+        # cutout. Never merge images with different transparency masks.
+        alpha1 = img1[:, :, 3] if img1.ndim == 3 and img1.shape[2] == 4 else np.full((h1, w1), 255, dtype=np.uint8)
+        alpha2 = img2[:, :, 3] if img2.ndim == 3 and img2.shape[2] == 4 else np.full((h2, w2), 255, dtype=np.uint8)
+        if alpha1.shape != alpha2.shape or not np.array_equal(alpha1, alpha2):
+            return 0.0
+
         # 统一转换为 3 通道；含 alpha 时先按亮度填底再合成，避免透明 PNG 与 cv2 直接丢 alpha 导致误判
         if len(img1.shape) == 2:
             img1 = cv2.cvtColor(img1, cv2.COLOR_GRAY2BGR)

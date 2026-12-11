@@ -11,6 +11,7 @@ from mdap_u2c.figma.check.image_merge_check import ImageMergeCheck
 from mdap_u2c.models import dsl_model
 from mdap_u2c.utils import StyleValueUtils
 from mdap_u2c.figma.check import NodeOverlapCheck
+from .simple_vector_line import is_simple_vector_line
 
 
 class TypeResolver:
@@ -102,6 +103,8 @@ class TypeResolver:
         """VectorNode check"""
         if self._node_type != figma_enum.FigmaNodeType.VectorNode:
             return None
+        if is_simple_vector_line(self._node):
+            return dsl_enum.ComponentType.CONTAINER
         return None
 
     def _line_node_check(self) -> Optional[dsl_enum.ComponentType]:
@@ -134,6 +137,10 @@ class TypeResolver:
         """
         if self._node_type != figma_enum.FigmaNodeType.BooleanOperationNode:
             return None
+        # Boolean operands may be filtered out because Figma gives them no
+        # render bounds. A subtract result is still an arbitrary painted shape.
+        if self._node.get("booleanOperation") in ("SUBTRACT", "INTERSECT", "EXCLUDE"):
+            return dsl_enum.ComponentType.IMAGE
         
         # 检查是否有子节点（布尔运算通常包含多个形状子节点）
         children = self._node.get("children", [])
@@ -157,6 +164,8 @@ class TypeResolver:
     def _is_merge_node_style_to_parent_node(self) -> bool:
         """判断是否需要把样式合并到父容器中"""
         if ImageMergeCheck.has_visible_background_blur(self._node):
+            return False
+        if self._covers_earlier_sibling():
             return False
         if self._absolute_render_bounds is None:
             return False
@@ -196,4 +205,28 @@ class TypeResolver:
             return False
 
         return self._overlap_check.is_fully_overlapped()
+
+    def _covers_earlier_sibling(self) -> bool:
+        """A parent's background paints behind all children, not at this layer's position."""
+        if not self._parent_node:
+            return False
+        children = self._parent_node.get('children') or []
+        index = next((i for i, child in enumerate(children)
+                      if child.get('id') == self._node.get('id')), None)
+        box = self._node.get('absoluteRenderBounds') or self._node.get('absoluteBoundingBox')
+        if index is None or not box:
+            return False
+        if not any(p.get('visible', True) and p.get('opacity', 1) > 0
+                   for p in (self._node.get('fills') or [])):
+            return False
+        for child in children[:index]:
+            if not child.get('visible', True) or child.get('opacity', 1) == 0:
+                continue
+            other = child.get('absoluteRenderBounds') or child.get('absoluteBoundingBox')
+            if not other:
+                continue
+            if (box['x'] < other['x'] + other['width'] and box['x'] + box['width'] > other['x']
+                    and box['y'] < other['y'] + other['height'] and box['y'] + box['height'] > other['y']):
+                return True
+        return False
 

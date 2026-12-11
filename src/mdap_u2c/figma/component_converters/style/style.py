@@ -11,6 +11,7 @@ from mdap_u2c.enums import dsl_enum, figma_enum
 from .base import BaseConverter
 from mdap_u2c.utils import StyleValueUtils
 from .color_parse_resolver import ColorParseResolver
+from ..simple_vector_line import is_simple_vector_line
 
 _logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ class StyleConverter(BaseConverter):
 
     def _handle_background_style(self):
         """从填充中提取背景信息"""
-        color_info = ColorParseResolver(self._node.get("fills", [])).get_values()
+        color_info = ColorParseResolver(self._node.get("fills", []), self._node.get("absoluteBoundingBox")).get_values()
         if not color_info:
             return
 
@@ -88,6 +89,19 @@ class StyleConverter(BaseConverter):
             # 多个颜色兼容问题 设置边框颜色标识
             color_value = ", ".join(color_info.colors)
             self._style.border_color = f"background_{color_value}"
+
+        # A straight Figma LINE is a single painted stroke, not the four
+        # borders of a box. A filled render-bounds box keeps fractional widths
+        # without CSS rounding two separate borders to whole device pixels.
+        bounds = self._node.get('absoluteBoundingBox') or {}
+        if ((self._node_type == figma_enum.FigmaNodeType.LineNode or is_simple_vector_line(self._node))
+                and color_info.is_only_one_solid_color
+                and not self._node.get('strokeDashes')
+                and self._node.get('strokeCap', 'NONE') in ('NONE', None)
+                and (bounds.get('width') == 0 or bounds.get('height') == 0 or is_simple_vector_line(self._node))):
+            self._style.background_color = color_info.colors[0]
+            self._style.border_color = None
+            return
 
         # 处理描边宽度
         stroke_weight = self._node.get("strokeWeight")

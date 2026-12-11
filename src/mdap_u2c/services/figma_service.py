@@ -56,7 +56,7 @@ def _figma_nodes_response_cacheable(full_data: dict, node_id: str) -> bool:
 
 
 class FigmaService:
-    _feature_iteration_version: int = 3                                 # 功能迭代版本(该版本会影响缓存的失效策略，如果调整了缓存数据逻辑，需要修改(规则：原有值 + 1))
+    _feature_iteration_version: int = 5                                 # 保留蒙版节点供图片裁剪推导
     _coordinate: CoordinateResolver = None                              # 坐标系计算对象
     _component_factory: ComponentFactory = None                         # 组件工厂对象
     _image_nodes: List[str] = []                                        # 需要导图片的节点id
@@ -112,7 +112,7 @@ class FigmaService:
                 image_url=self._handle_export_image(figma_client),
                 file_key=self._file_key,
                 image_scale=image_scale,
-                extra_dict=dict()
+                extra_dict={"root_stroke_align": figma_node.get("strokeAlign")}
             ),
             components=components
         )
@@ -129,6 +129,12 @@ class FigmaService:
         while stack:
             current_node, parent_component = stack.pop()
             current_node_id = current_node.get("id", "")
+
+            # Masks affect subsequent siblings but are not visible layers.
+            if (current_node.get('isMask') and current_node.get('type') == 'RECTANGLE'
+                    and current_node.get('maskType') in ('VECTOR', 'ALPHA')
+                    and current_node.get('absoluteRenderBounds') is None):
+                continue
 
             self._node_id_map[current_node_id] = current_node
             component = self._component_factory.of(node=current_node, coordinate=self._coordinate, parent_component=parent_component, node_id_map=self._node_id_map)
@@ -246,6 +252,11 @@ class FigmaService:
         # 检测节点透明度是否为0
         if node.get("opacity", 1) == 0:
             return False
+
+        # Vector masks normally have no render bounds, but their geometry is
+        # required when translating the clipped siblings.
+        if node.get('isMask') and node.get('type') == 'RECTANGLE' and node.get('maskType') in ('VECTOR', 'ALPHA'):
+            return bool(node.get('absoluteBoundingBox'))
 
         absolute_bounding_box = node.get("absoluteBoundingBox", None)
         absolute_render_bounds = node.get("absoluteRenderBounds", None)

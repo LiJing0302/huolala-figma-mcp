@@ -9,12 +9,13 @@ class GradientColorResolver:
     _is_invisible = False           # 是否不可见(true表示不可见，false表示可见)
     _is_fully_opaque = False        # 是否完全不透明(true表示透明度1，之后的元素不可见; false表示透明度 < 1，后面的元素可见)
 
-    def __init__(self, paint: Dict[str, Any], gradient_type: str):
+    def __init__(self, paint: Dict[str, Any], gradient_type: str, bounds: Dict[str, Any] = None):
         if not paint:
             return
 
         self._paint = paint
         self._gradient_type = gradient_type
+        self._bounds = bounds
         self._gradient_stops = paint.get("gradientStops", [])
         if all(item.get("color", {}).get("a", 1) == 0 for item in self._gradient_stops):
             self._is_invisible = True
@@ -45,7 +46,12 @@ class GradientColorResolver:
         # Axis-aligned Figma handles can cover only part of the box. CSS stop
         # percentages are relative to the entire gradient line, not the handles.
         linear_range = None
-        if self._gradient_type == "GRADIENT_LINEAR" and len(positions) >= 2:
+        linear_angle = None
+        if self._gradient_type == "GRADIENT_LINEAR":
+            geometry = self._linear_geometry(positions, self._bounds)
+            if geometry:
+                linear_angle, linear_range = geometry
+        if linear_range is None and self._gradient_type == "GRADIENT_LINEAR" and len(positions) >= 2:
             start, end = positions[:2]
             dx, dy = end['x'] - start['x'], end['y'] - start['y']
             if abs(dx) < 1e-6 and abs(dy) > 1e-6:
@@ -71,7 +77,36 @@ class GradientColorResolver:
             return f"conic-gradient({self._calculate_conic_params(positions)}, {colors_str})"
 
         # 线性渐变
-        return f"linear-gradient({self._calculate_angle(positions)}, {colors_str})"
+        return f"linear-gradient({linear_angle or self._calculate_angle(positions)}, {colors_str})"
+
+    @staticmethod
+    def _linear_geometry(positions, bounds):
+        """Map Figma's affine gradient coordinates to the CSS gradient line."""
+        if len(positions) < 3 or not isinstance(bounds, dict):
+            return None
+        try:
+            width, height = bounds['width'], bounds['height']
+            if not all(isinstance(v, (int, float)) and math.isfinite(v) and v > 0 for v in (width, height)):
+                return None
+            start, end, side = positions[:3]
+            sx, sy = start['x'], start['y']
+            dx, dy = end['x'] - sx, end['y'] - sy
+            ux, uy = side['x'] - sx, side['y'] - sy
+            determinant = dx * uy - dy * ux
+            if not all(math.isfinite(v) for v in (sx, sy, dx, dy, ux, uy, determinant)) or abs(determinant) < 1e-12:
+                return None
+            # t(x,y) = 0 at start, 1 at end, and is constant along
+            # the third handle. Convert its normal to physical coordinates.
+            a, b = uy / determinant / width, -ux / determinant / height
+            extent = abs(a) * width + abs(b) * height
+            if not math.isfinite(extent) or extent < 1e-12:
+                return None
+            center = a * (0.5 - sx) * width + b * (0.5 - sy) * height
+            angle = math.degrees(math.atan2(a, -b)) % 360
+            return (f"{StyleValueUtils.format_number(angle)}deg",
+                    (0.5 - center / extent, 0.5 + (1 - center) / extent))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
 
     def _resolver_diamond_gradient(self):
         """处理菱形渐变(不支持角度变化，统一中心位置 50%)"""

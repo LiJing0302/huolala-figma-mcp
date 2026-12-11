@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 from PIL import Image
 from mdap_u2c.figma.client_figma import FigmaClient
@@ -10,6 +10,18 @@ from mdap_u2c.server.debug.worker import export_comparison_image
 
 
 class DebugDesignImageTest(unittest.TestCase):
+    def test_single_node_has_longer_export_timeout_than_batch(self):
+        client = object.__new__(FigmaClient)
+        client.client = MagicMock()
+        client.client.get.return_value.json.return_value = {'images': {'1:2': 'image'}}
+        self.assertEqual(client._request_images('file', {'ids': '1:2'}), {'1:2': 'image'})
+        self.assertEqual(client.client.get.call_args.kwargs['timeout'], 60)
+        with patch('mdap_u2c.figma.client_figma.HttpUtils') as make_client:
+            make_client.return_value.get.return_value.json.return_value = {'images': {}}
+            client._request_images('file', {'ids': '1:2,3:4'})
+            self.assertEqual(make_client.call_args.kwargs['retry_times'], 0)
+            self.assertEqual(make_client.return_value.get.call_args.kwargs['timeout'], 15)
+
     def test_figma_client_can_propagate_errors_without_changing_default(self):
         client = object.__new__(FigmaClient)
         client.client = SimpleNamespace(get=lambda *args, **kwargs: (_ for _ in ()).throw(TimeoutError("timed out")))

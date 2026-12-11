@@ -13,6 +13,7 @@ from PIL import Image
 from mdap_u2c.enums import dsl_enum, common_enum
 from mdap_u2c.dsl_processors.layout.layout_constant import ADJUST_WIDTH_MARGIN
 from mdap_u2c.dsl_processors.layout.parent_padding import get_parent_padding
+from mdap_u2c.dsl_processors.layout.ai_type_def import LAYOUT_TYPE
 
 # Web 平台列表（用于文本高度去除判断）
 _WEB_PLATFORMS = [
@@ -676,6 +677,46 @@ def _is_web_platform(context_share_data: Optional[Dict[str, Any]]) -> bool:
 # ============================================================================
 
 
+def _mixed_size_rich_text_needs_flow_height(input_tree, node, row_cnt, display_height):
+    """Keep the design height when a mixed-size single line precedes another row.
+
+    CSS inline runs with different font sizes can make a line box taller than
+    the declared line-height. An auto-height flex item then displaces the next
+    item even when Figma's text box has exactly one line of height.
+    """
+    src = node.data.src
+    style = src.style
+    figma = getattr(src, 'figma', None)
+    if (src.type != dsl_enum.ComponentType.CONTAINER_RICH or row_cnt != 1
+            or getattr(figma, 'text_auto_resize', None) not in ('HEIGHT', 'WIDTH_AND_HEIGHT')
+            or style.white_space not in ('nowrap', 'pre')
+            or style.vertical_align not in (None, 'baseline')
+            or 'edit_height' in node.data.extra_dict
+            or abs(display_height - node.data.height) > 0.1):
+        return False
+    children = src.children or []
+    sizes = []
+    for child in children:
+        text = getattr(getattr(child, 'props', None), 'text', None)
+        child_style = child.style
+        size = getattr(child_style, 'font_size', None) if child_style else None
+        if (child.type != dsl_enum.ComponentType.TEXT or not isinstance(text, str)
+                or '\n' in text or not isinstance(size, str)
+                or not re.fullmatch(r'\s*\d+(?:\.\d+)?px\s*', size)):
+            return False
+        sizes.append(float(size.strip()[:-2]))
+    if len(sizes) < 2 or max(sizes) - min(sizes) < 0.1:
+        return False
+    parent = input_tree.parent(node.identifier)
+    if not parent or parent.data.layout_type != LAYOUT_TYPE.COLUMN:
+        return False
+    bottom = node.data.y + node.data.height
+    return any(sibling.identifier != node.identifier
+               and sibling.data.y >= bottom - 0.1
+               and getattr(sibling.data.src.style, 'position', None) not in ('absolute', 'fixed')
+               for sibling in input_tree.children(parent.identifier))
+
+
 def remove_text_height(input_tree, uid, context_share_data: Optional[Dict[str, Any]] = None):
     """
     去除文本高度（适用于 Web/H5/React/Vue 平台）
@@ -780,6 +821,8 @@ def remove_text_height(input_tree, uid, context_share_data: Optional[Dict[str, A
     '''
     # 检查是否满足去除条件
     if abs(display_height - text_height) <= 0.1:
+        if _mixed_size_rich_text_needs_flow_height(input_tree, current_node, row_cnt, display_height):
+            return False
         current_node.data.src.style.height = None
         current_node.data.extra_dict["edit_height"] = 0
         _logger.debug(f"去除文本高度: uid={uid}, text_height={text_height}, display_height={display_height}, row_cnt={row_cnt}")

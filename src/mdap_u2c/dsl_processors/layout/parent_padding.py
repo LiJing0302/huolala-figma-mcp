@@ -158,6 +158,7 @@ def _parse_padding_shorthand(shorthand) -> tuple:
         t, l_r, b = parsed[0], parsed[1], parsed[2]
         return t, l_r, b, l_r
     # 4 values: top right bottom left
+    return tuple(parsed[:4])
 
 def has_layout_padding(parent_node):
     """

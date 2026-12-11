@@ -1,4 +1,5 @@
 from typing import Dict, Any, Optional, List, Union
+import math
 from mdap_u2c.models import dsl_model
 from mdap_u2c.enums import dsl_enum
 from mdap_u2c.figma.check import NodeBoxUtils
@@ -16,8 +17,34 @@ class TextStyleConverter:
         cls._resolve_text_overflow(style, figma_style, font_size, node)
         cls._resolve_text_wrap_default(style, figma_style, font_size, node)
         style.color = cls._resolve_text_color(node.get("fills", []))
+        cls._resolve_text_stroke(style, node)
 
         return style
+
+    @staticmethod
+    def _resolve_text_stroke(style: dsl_model.Style, node: Dict[str, Any]) -> None:
+        """Use a solid stroke as the color for text without a visible fill."""
+        weight = node.get("strokeWeight")
+        if (isinstance(weight, bool) or not isinstance(weight, (int, float))
+                or not math.isfinite(weight) or weight <= 0):
+            return
+        strokes = node.get("strokes") or []
+        from .base import BaseConverter
+        for stroke in reversed(strokes):
+            if not isinstance(stroke, dict) or not stroke.get("visible", True):
+                continue
+            # CSS text-stroke accepts a color, not a gradient or image paint.
+            if stroke.get("type") != "SOLID":
+                return
+            color = BaseConverter.convert_color(stroke.get("color", {}), stroke.get("opacity"))
+            fills = node.get("fills")
+            if isinstance(fills, list) and not any(
+                isinstance(fill, dict) and fill.get("visible", True) for fill in fills
+            ):
+                style.color = color
+            else:
+                style.webkit_text_stroke = f"{StyleValueUtils.format_value_with_unit(weight)} {color}"
+            return
 
     @classmethod
     def get_style_with_style(cls, style: dsl_model.Style, figma_style: Dict[str, Any]) -> dsl_model.Style:

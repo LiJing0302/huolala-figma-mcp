@@ -360,6 +360,10 @@ def adujust_child_control(input_tree, parent_id):
             node1 = children_list[i].data
             node2 = children_list[j].data
             result = gen_tree.judge_box(node1, node2)
+            if result == 2 and gen_tree._rounded_clip_would_hide_sibling(node1, node2):
+                continue
+            if result == 3 and gen_tree._rounded_clip_would_hide_sibling(node2, node1):
+                continue
             if result == 2:
                 for k, elem in enumerate(node2.cross_control):
                     #因为做了冗余控件去除,所以最早记录的cross_control有被删除的情况

@@ -77,6 +77,13 @@ class ComponentFactory:
             )
 
         elif component_type == dsl_enum.ComponentType.IMAGE:
+            self._apply_rectangular_mask_radius(node, parent_node, common_style)
+            if CoordinateResolver._is_single_stroked_vector_group(node):
+                vector = next(child for child in node['children'] if child.get('visible', True))
+                radius = node.get('cornerRadius')
+                if (isinstance(radius, (int, float)) and radius > 0
+                        and vector.get('cornerRadius') == radius):
+                    common_style.border_radius = StyleValueUtils.format_value_with_unit(radius)
             return dsl_model.ImageComponent.create_with_node(
                 node=node,
                 layout=layout,
@@ -87,6 +94,7 @@ class ComponentFactory:
             )
 
         else:
+            self._apply_simple_alpha_mask(node, common_style)
             return dsl_model.ContainerComponent.create_container(
                 node=node,
                 layout=layout,
@@ -95,6 +103,64 @@ class ComponentFactory:
                 parent_component=parent_component,
                 figma_info=figma_info
             )
+
+    @staticmethod
+    def _apply_simple_alpha_mask(node, style):
+        """Represent an opaque rounded rectangular group mask by CSS clipping."""
+        children = [c for c in node.get('children', []) if c.get('visible', True)]
+        if node.get('type') != 'GROUP' or len(children) < 2:
+            return
+        mask = children[0]
+        if (mask.get('type') != 'RECTANGLE' or not mask.get('isMask')
+                or mask.get('maskType') != 'ALPHA' or mask.get('opacity', 1) != 1
+                or mask.get('rotation', 0) not in (None, 0)
+                or mask.get('cornerSmoothing', 0) not in (None, 0)
+                or any(c.get('isMask') for c in children[1:])
+                or any(e.get('visible', True) for e in mask.get('effects', []))):
+            return
+        fills = [f for f in mask.get('fills', []) if f.get('visible', True)]
+        if (len(fills) != 1 or fills[0].get('type') != 'SOLID'
+                or fills[0].get('opacity', 1) != 1 or fills[0].get('color', {}).get('a', 1) != 1):
+            return
+        a, b = node.get('absoluteBoundingBox'), mask.get('absoluteBoundingBox')
+        if not a or not b or any(abs(a.get(k, 0) - b.get(k, 0)) > .01 for k in ('x', 'y', 'width', 'height')):
+            return
+        mask_style = StyleConverter().set_data(dsl_enum.ComponentType.CONTAINER, mask).get_common_style()
+        for field in ('border_radius', 'border_top_left_radius', 'border_top_right_radius',
+                      'border_bottom_right_radius', 'border_bottom_left_radius'):
+            setattr(style, field, getattr(mask_style, field))
+        style.overflow = 'hidden'
+
+    def _apply_rectangular_mask_radius(self, node, parent_node, style):
+        """Preserve a simple same-sized sibling vector mask on an exported image."""
+        if not parent_node or node.get('type') != 'RECTANGLE':
+            return
+        if node.get('cornerRadius') not in (None, 0) or any(node.get('rectangleCornerRadii') or []):
+            return
+        siblings = parent_node.get('children') or []
+        index = next((i for i, child in enumerate(siblings) if child.get('id') == node.get('id')), None)
+        if index is None:
+            return
+        mask = next((child for child in reversed(siblings[:index])
+                     if child.get('isMask') and child.get('visible', True)), None)
+        if not mask or mask.get('type') != 'RECTANGLE' or mask.get('maskType') != 'VECTOR':
+            return
+        if (mask.get('opacity', 1) != 1 or mask.get('rotation', 0) not in (None, 0)
+                or node.get('rotation', 0) not in (None, 0)
+                or mask.get('cornerSmoothing', 0) not in (None, 0)
+                or any(effect.get('visible', True) for effect in mask.get('effects', []) or [])):
+            return
+        mask_bounds, image_bounds = mask.get('absoluteBoundingBox'), node.get('absoluteBoundingBox')
+        if not mask_bounds or not image_bounds:
+            return
+        if any(not isinstance(mask_bounds.get(k), (int, float)) or
+               not isinstance(image_bounds.get(k), (int, float)) or
+               abs(mask_bounds[k] - image_bounds[k]) > 0.01 for k in ('x', 'y', 'width', 'height')):
+            return
+        mask_style = StyleConverter().set_data(dsl_enum.ComponentType.CONTAINER, mask).get_common_style()
+        for field in ('border_radius', 'border_top_left_radius', 'border_top_right_radius',
+                      'border_bottom_right_radius', 'border_bottom_left_radius'):
+            setattr(style, field, getattr(mask_style, field))
 
     @staticmethod
     def _build_figma_info(node: Dict[str, Any], node_rect: common_model.Rect):
@@ -129,6 +195,7 @@ class ComponentFactory:
             node_id=node.get("id", ""),
             name=node.get("name", ""),
             type=node.get("type", "FRAME"),
+            stroke_align=node.get("strokeAlign"),
             width=node_rect.width,
             height=node_rect.height,
             font_post_script_name=node.get("style", {}).get("fontPostScriptName", None),

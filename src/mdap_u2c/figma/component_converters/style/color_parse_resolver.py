@@ -39,9 +39,10 @@ class ColorParseResolver:
     """颜色解析处理器（主要处理以 Paint对象的属性，如：fills、strokes)"""
     _colors: List[_ColorItem]
 
-    def __init__(self, paints: List[Dict[str, Any]]):
+    def __init__(self, paints: List[Dict[str, Any]], bounds: Optional[Dict[str, Any]] = None):
         self._colors = []
         self._paints = paints
+        self._bounds = bounds
 
     def get_values(self) -> Optional[ColorResult]:
         """获取值(返回颜色信息对象)"""
@@ -132,7 +133,7 @@ class ColorParseResolver:
                 continue
 
     def _do_gradient_color(self, paint: Dict[str, Any], fill_type: str):
-        gradient = GradientColorResolver(paint, fill_type)
+        gradient = GradientColorResolver(paint, fill_type, self._bounds)
         if gradient.is_invisible():
             return
 

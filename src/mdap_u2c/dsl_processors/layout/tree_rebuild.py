@@ -397,6 +397,117 @@ def _preserve_overflowing_flex_sizes(parent_data, children):
             continue
         child_style.flex_shrink = "0"
 
+def _preserve_small_column_overlaps(parent_data, children):
+    """Keep subpixel design overlaps when all flow sizes are fixed.
+
+    Negative margins affect flex's free space calculation. Disabling implicit
+    shrink for this narrowly defined fixed-size column keeps its design boxes
+    intact, including siblings that do not themselves overlap.
+    """
+    style = parent_data.src.style
+    if (not style or style.display != 'flex' or style.flex_direction != 'column'
+            or style.justify_content not in (None, 'flex-start')
+            or style.flex_wrap not in (None, 'nowrap') or style.row_gap not in (None, '0', '0px')
+            or not isinstance(style.height, str) or not _FIXED_PX.fullmatch(style.height.strip())
+            or any(getattr(style, name, None) for name in
+                   ('padding', 'padding_top', 'padding_bottom', 'border_width',
+                    'border_top_width', 'border_bottom_width'))):
+        return
+    if len(children) < 2:
+        return
+    for node, component in children:
+        child_style = component.style
+        flexbox = getattr(getattr(node.data.src, 'layout', None), 'flexbox', None)
+        if (not child_style or child_style.position in ('absolute', 'fixed')
+                or child_style.flex_grow not in (None, '0', '0.0')
+                or child_style.flex_shrink not in (None, '0', '0.0')
+                or getattr(flexbox, 'flex_grow', None) not in (None, 0)
+                or getattr(flexbox, 'flex_shrink', None) not in (None, 0)
+                or getattr(flexbox, 'flex_basis', None) is not None
+                or not isinstance(child_style.height, str)
+                or not _FIXED_PX.fullmatch(child_style.height.strip())
+                or abs(float(child_style.height.strip()[:-2]) - node.data.height) > 0.05
+                or node.data.y < parent_data.y - 0.05
+                or node.data.y + node.data.height > parent_data.y + parent_data.height + 0.05):
+            return
+
+    changes = []
+    for (previous, _), (node, component) in zip(children, children[1:]):
+        gap = node.data.y - previous.data.y - previous.data.height
+        if gap >= -0.05:
+            continue
+        # Large or ambiguous overlaps belong to the overlap layout processor.
+        if gap < -1.0:
+            return
+        child_style = component.style
+        if child_style.margin_top not in (None, '0', '0px'):
+            return
+        shorthand = child_style.margin
+        parts = shorthand.split() if shorthand else []
+        if parts:
+            if len(parts) != 4 or parts[0] not in ('0', '0px', '0.0px'):
+                return
+        changes.append((child_style, parts, gap))
+    if not changes:
+        return
+    for child_style, parts, gap in changes:
+        value = _to_pt_str(gap)
+        if parts:
+            parts[0] = value
+            child_style.margin = ' '.join(parts)
+        else:
+            child_style.margin_top = value
+    for _, component in children:
+        component.style.flex_shrink = '0'
+
+
+def _preserve_shadow_paint_order(input_tree, parent_data, children):
+    """Keep a later flex/grid item's shadow above earlier positioned content.
+
+    CSS paints positioned descendants above ordinary in-flow siblings, even
+    when those siblings occur later. A zero z-index on a flex/grid item restores
+    their paint order without making the item an absolute-position containing
+    block or placing it above siblings with an explicit positive z-index.
+    """
+    if parent_data.src.style.display not in ('flex', 'grid') or len(children) < 2:
+        return
+    node, component = children[-1]
+    style = component.style
+    if style.position not in (None, 'static') or style.z_index is not None:
+        return
+    shadow = style.box_shadow or ''
+    # Only handle a single, conventional pixel shadow. Ambiguous or inset
+    # shadows retain the existing rendering behavior.
+    match = re.match(r'^\s*(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px\s+(\d+(?:\.\d+)?)px(?:\s+(-?\d+(?:\.\d+)?)px)?\s+(?:rgba?\([^)]*\)|#[0-9a-fA-F]{3,8})\s*$', shadow)
+    if not match:
+        return
+    dx, dy, blur = map(float, match.group(1, 2, 3))
+    spread = float(match.group(4) or 0)
+    extent = max(0, blur + spread)
+    if extent == 0:
+        return
+    a = node.data
+    shadow_box = (a.x + dx - extent, a.y + dy - extent,
+                  a.x + a.width + dx + extent, a.y + a.height + dy + extent)
+    previous, previous_component = children[-2]
+    if previous_component.style.z_index is not None:
+        return
+    pending = [previous]
+    while pending:
+        current = pending.pop()
+        b = current.data
+        other_style = b.src.style
+        if other_style.display == 'none' or other_style.z_index is not None:
+            continue
+        if (other_style.position in ('absolute', 'relative', 'fixed', 'sticky')
+                and b.seq < a.seq
+                and b.x < shadow_box[2] and b.x + b.width > shadow_box[0]
+                and b.y < shadow_box[3] and b.y + b.height > shadow_box[1]):
+            style.z_index = 0
+            return
+        pending.extend(input_tree.children(b.uid))
+
+
 def tree_to_dsl(input_tree, current_uid,context_share_data):
     parent_data = input_tree.get_node(current_uid).data
     if current_uid == input_tree.root:
@@ -431,6 +542,8 @@ def tree_to_dsl(input_tree, current_uid,context_share_data):
             child_list.append(sub_component)
             child_nodes_and_components.append((elem, sub_component))
         _preserve_overflowing_flex_sizes(parent_data, child_nodes_and_components)
+        _preserve_small_column_overlaps(parent_data, child_nodes_and_components)
+        _preserve_shadow_paint_order(input_tree, parent_data, child_nodes_and_components)
         if len(child_list) > 0:
             image_text_to_container(parent_data, child_list)
             parent_data.src.children = child_list

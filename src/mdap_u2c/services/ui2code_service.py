@@ -45,7 +45,7 @@ class UI2CodeService:
     _mcp_context: Context = None
 
     def __init__(self, url: str, image_scale: Union[int, List[int]] = 2, target_platform: Optional[str] = None,
-                 preserve_homebar: bool = False):
+                 preserve_homebar: bool = False, preserve_statusbar: bool = False):
         if not url:
             raise Exception("缺少必填参数: url")
 
@@ -53,6 +53,7 @@ class UI2CodeService:
         self._image_scales = _normalize_image_scales(image_scale)
         self._target_platform = target_platform
         self._preserve_homebar = preserve_homebar
+        self._preserve_statusbar = preserve_statusbar
 
     def set_mcp_context(self, mcp_context: Context):
         self._mcp_context = mcp_context
@@ -97,6 +98,7 @@ class UI2CodeService:
         # 将 image_scale 传递到 shared_data（布局等用主倍数）
         processor_context.shared_data["image_scale"] = self._image_scales[0]
         processor_context.shared_data["preserve_homebar"] = self._preserve_homebar
+        processor_context.shared_data["preserve_statusbar"] = self._preserve_statusbar
         
         # 将 code_type 传递到 shared_data（用于平台特定的处理逻辑）
         if self._target_platform:

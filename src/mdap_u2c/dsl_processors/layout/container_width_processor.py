@@ -226,6 +226,16 @@ def remove_control_width(input_tree, current_uid):
 
     # 使用度量函数计算边距
     metrics = calc_element_metrics(current_node.data, parent_node.data)
+    # Replacing an intentionally wider child with 100% destroys its internal
+    # spacing, whether the parent clips it or allows it to overflow.
+    if current_node.data.width > parent_node.data.width + 1.1:
+        return False
+    # A clipping viewport may intentionally contain a wider design canvas.
+    # Negative margins here are geometry, not zero-sized responsive insets.
+    parent_style = getattr(parent_node.data.src, 'style', None)
+    if (parent_style and parent_style.overflow == 'hidden'
+            and (metrics.left_margin < -0.1 or metrics.right_margin < -0.1)):
+        return False
     # 减去父容器的 padding，得到相对于内容区的有效 margin（CSS 中 100% 与 margin 均相对父容器内容框）
     padding_left, padding_right, _, _ = _get_parent_padding(parent_node)
     effective_left_margin = max(0.0, float(metrics.left_margin) - float(padding_left))

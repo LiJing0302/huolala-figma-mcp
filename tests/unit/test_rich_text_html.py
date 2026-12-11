@@ -24,6 +24,22 @@ class TextReader(HTMLParser):
 
 
 class RichTextHtmlTest(unittest.TestCase):
+    def test_figma_box_alignment_does_not_shift_inline_runs(self):
+        node = {
+            'type': 'TEXT', 'characters': '5小时25分钟',
+            'style': {'fontSize': 14, 'textAlignVertical': 'CENTER'},
+            'styleOverrideTable': {'1': {'fontSize': 12}},
+            'characterStyleOverrides': [0, 1, 1, 0, 0, 1, 1],
+        }
+        rich = RichTextResolver.create_component(
+            node=node, layout=Layout(position=Position(x=0, y=0), size=Size(width=80, height=20)),
+            style=Style(height='20px'), component_id='rich', figma_info=FigmaInfo(node_id='1:2'))
+        self.assertEqual(rich.style.vertical_align, 'middle')
+        self.assertTrue(all(child.style.vertical_align is None for child in rich.children))
+        html = DslToWebCodeService(None)._convert_component(rich)
+        self.assertIn('justify-content: center', html)
+        self.assertNotIn('vertical-align: middle', html)
+
     def test_figma_rich_text_uses_actual_fragment_size_for_line_box(self):
         node = {
             "type": "TEXT", "characters": "¥560",

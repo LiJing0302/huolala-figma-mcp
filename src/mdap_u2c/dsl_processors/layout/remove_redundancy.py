@@ -102,10 +102,27 @@ def _is_no_brother_container(input_tree,current_uid):
         return True
     return False
 
+
+def _is_clipped_layout_container(input_tree, current_node):
+    """Keep the coordinate space of a container clipped by its parent."""
+    parent = input_tree.parent(current_node.identifier)
+    if not parent or not input_tree.children(current_node.identifier):
+        return False
+    parent_style = getattr(parent.data.src, 'style', None)
+    if not parent_style or parent_style.overflow != 'hidden':
+        return False
+    child, clip = current_node.data, parent.data
+    epsilon = 0.1
+    return (child.x < clip.x - epsilon or child.y < clip.y - epsilon
+            or child.x + child.width > clip.x + clip.width + epsilon
+            or child.y + child.height > clip.y + clip.height + epsilon)
+
 def is_reserve_container(input_tree, current_uid):
     current_node = input_tree.get_node(current_uid)
     if current_node.data.src.type != dsl_enum.ComponentType.CONTAINER:
         return False
+    elif _is_clipped_layout_container(input_tree, current_node):
+        return True
     elif is_autolayout_elem(current_node) or (is_flex_or_grid_container_two_more(input_tree, current_node) and _is_no_brother_container(input_tree,current_uid)==False):
         return True
     elif is_list_container(input_tree, current_uid) and _is_no_brother_container(input_tree,current_uid)==False :
@@ -652,6 +669,8 @@ def is_child_same_with_parent(input_tree,current_id):
     return True
 def _is_special_overlap_control(input_tree, current_node, projection_map=None):
     if current_node.data.uid == input_tree.root:
+        return True
+    elif _is_clipped_layout_container(input_tree, current_node):
         return True
     elif current_node.data.src.style.backdrop_filter is not None:
         return True

@@ -512,13 +512,40 @@ def _has_backdrop_filter_in_subtree(component):
     return False
 
 
+def _has_unclipped_child_overflow(component):
+    """Do not rasterize away children extending beyond an unclipped frame."""
+    if not component.layout or not getattr(component.layout, 'position', None) or not component.layout.size:
+        return False
+    if component.style and component.style.overflow == 'hidden':
+        return False
+    p, s = component.layout.position, component.layout.size
+    if any(v is None for v in (p.x, p.y, s.width, s.height)):
+        return False
+    for child in component.children or []:
+        if not child.layout or not getattr(child.layout, 'position', None) or not child.layout.size:
+            continue
+        q, t = child.layout.position, child.layout.size
+        if any(v is None for v in (q.x, q.y, t.width, t.height)):
+            continue
+        if (q.x < p.x - 0.1 or q.y < p.y - 0.1 or
+                q.x + t.width > p.x + s.width + 0.1 or
+                q.y + t.height > p.y + s.height + 0.1):
+            return True
+    return False
+
+
 def icon_merge(input_component: AbstractComponent, context_share_data):
-    if is_rich_text_container(AbstractComponent) :
+    if getattr(input_component, 'type', None) is not None and is_rich_text_container(input_component):
         return
     children_list =  input_component.children
     for i, elem in enumerate(children_list):
         if len(elem.children) == 0 or elem.layout is None:
             continue
+        elif getattr(elem, 'type', None) is not None and is_rich_text_container(elem):
+            # Rich text is semantic text, even if its spans are very small.
+            continue
+        elif _has_unclipped_child_overflow(elem):
+            icon_merge(elem, context_share_data)
         elif _has_backdrop_filter_in_subtree(elem):
             # 烘焙成图片会丢失动态背景，保留路径上的容器并继续处理其他子节点。
             icon_merge(elem, context_share_data)

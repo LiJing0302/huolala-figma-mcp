@@ -53,7 +53,7 @@ class DslToWebCodeService:
         body_content = []
         if self._dsl.components:
             for component in self._dsl.components:
-                body_content.append(self._convert_component(component, indent=4))
+                body_content.append(self._convert_component(self._root_border_as_outline(component), indent=4))
 
         html.append("    </style>")
         html.append("</head>")
@@ -64,6 +64,25 @@ class DslToWebCodeService:
         
         return "\n".join(html)
     
+    def _root_border_as_outline(self, component):
+        """Keep an inside artboard stroke from shifting the whole layout."""
+        style = component.style
+        if (not style or not self._dsl.metadata
+                or self._dsl.metadata.extra_dict.get('root_stroke_align') != 'INSIDE'):
+            return component
+        if (style.border_style != 'solid' or not style.border_color or style.outline
+                or not isinstance(style.border_width, str)
+                or not re.fullmatch(r'\s*(?:\d+(?:\.\d+)?|\.\d+)px\s*', style.border_width)
+                or any(getattr(style, 'border_' + side + '_width') is not None
+                       for side in ('top', 'right', 'bottom', 'left'))):
+            return component
+        width = style.border_width.strip()
+        converted = msgspec.structs.replace(style, border_style=None, border_width=None,
+                                            border_color=None,
+                                            outline=f'{width} solid {style.border_color}',
+                                            outline_offset=f'-{width}')
+        return msgspec.structs.replace(component, style=converted)
+
     def _convert_component(self, component: dsl_model.AbstractComponent, indent: int = 0, *, in_rich_text: bool = False, preserve_whitespace: bool = False, trailing_spaces: int = 0) -> str:
         """转换组件为 HTML"""
         indent_str = " " * indent

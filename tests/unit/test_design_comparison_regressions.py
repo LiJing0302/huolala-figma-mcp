@@ -45,13 +45,47 @@ class RootClippedImageTest(unittest.TestCase):
         self.export._record_crop_info_if_needed('a', image)
         self.assertIn('a', self.export._node_id_root_clip_info)
         self.assertNotIn('a', self.export._node_id_crop_info)
-        image.figma.render_bounds_size.width = 20  # A different clipping/effect remains on old path.
+        image.figma.render_bounds_size.width = 20  # A nested clip can still retain the original CSS box.
         self.export._record_crop_info_if_needed('b', image)
-        self.assertIn('b', self.export._node_id_crop_info)
+        self.assertIn('b', self.export._node_id_root_clip_info)
         image = image_component()
         image.style.width = '100%'
         self.export._record_crop_info_if_needed('c', image)
         self.assertIn('c', self.export._node_id_crop_info)
+
+    def test_inner_clip_keeps_original_pixels_and_box(self):
+        image = image_component(bbox=(168, 651, 107, 100), rendered=(168, 651, 107, 83))
+        self.export._record_crop_info_if_needed('card', image)
+        self.assertIn('card', self.export._node_id_root_clip_info)
+        self.assertNotIn('card', self.export._node_id_crop_info)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'card.png'
+            for scale in (1, 2, 3):
+                Image.new('RGBA', (107 * scale, 100 * scale), 'blue').save(path)
+                self.export._normalize_root_clipped_image(str(path), 'card', scale)
+                with Image.open(path) as result:
+                    self.assertEqual(result.size, (107 * scale, 100 * scale))
+                    self.assertEqual(result.getpixel((0, 90 * scale)), (0, 0, 255, 255))
+                Image.new('RGBA', (107 * scale, 83 * scale), 'red').save(path)
+                self.export._normalize_root_clipped_image(str(path), 'card', scale)
+                with Image.open(path) as result:
+                    self.assertEqual(result.size, (107 * scale, 100 * scale))
+                    self.assertEqual(result.getpixel((0, 82 * scale)), (255, 0, 0, 255))
+                    self.assertEqual(result.getpixel((0, 90 * scale))[3], 0)
+
+    def test_different_render_box_and_background_stay_on_existing_path(self):
+        for change in ('size', 'background', 'expanded'):
+            image = image_component(bbox=(168, 651, 107, 100), rendered=(168, 651, 107, 83))
+            if change == 'size':
+                image.layout.size.height = 83
+                image.style.height = '83px'
+            elif change == 'background':
+                image.type = 'container'
+            else:
+                image.figma.render_bounds_position.x = 167
+            self.export._record_crop_info_if_needed(change, image)
+            self.assertIn(change, self.export._node_id_crop_info)
+            self.assertNotIn(change, self.export._node_id_root_clip_info)
 
     def test_visible_only_export_is_padded_and_full_export_is_preserved(self):
         self.export._record_crop_info_if_needed('a', image_component())

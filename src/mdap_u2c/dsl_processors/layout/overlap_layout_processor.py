@@ -22,6 +22,7 @@ from mdap_u2c.dsl_processors.layout import ai_type_def
 from mdap_u2c.enums import dsl_enum
 from mdap_u2c.utils.style_value_utils import StyleValueUtils
 from mdap_u2c.dsl_processors.layout.container_width_processor import calc_no_width_layout, remove_control_width
+from mdap_u2c.dsl_processors.layout.parent_padding import get_parent_padding
 
 from mdap_u2c.dsl_processors.layout.layout_constant import ADJUST_WIDTH_MARGIN, get_adjust_width_min
 
@@ -388,8 +389,44 @@ def _calc_column_cross_big_layout(input_tree, parent_node, children_list,
 
     # 面积最大的元素使用正常流布局，计算 margin-top
     flex_metrics = calc_element_metrics(flex_elem.data, parent_node.data)
-    flex_elem.data.src.style.margin_top = _to_pt_str(flex_metrics.top_margin)
-    if not calc_no_width_layout(input_tree, flex_elem.data.uid, context_share_data):
+    parent_style = parent_node.data.src.style
+    child_style = flex_elem.data.src.style
+    # A symmetric border consumes space inside the CSS border box. Centering
+    # the fixed-height text in the remaining content box matches symmetric
+    # design insets even when a fractional border is rounded by the browser.
+    def border_px(value):
+        if not isinstance(value, str) or not value.endswith('px'):
+            return None
+        try:
+            return float(value[:-2])
+        except ValueError:
+            return None
+
+    top_border = border_px(parent_style.border_top_width or parent_style.border_width)
+    bottom_border = border_px(parent_style.border_bottom_width or parent_style.border_width)
+    _, _, padding_top, padding_bottom = get_parent_padding(parent_node)
+    center_fixed_text = (
+        flex_elem.data.src.type == dsl_enum.ComponentType.TEXT.value
+        and 'edit_height' not in flex_elem.data.extra_dict
+        and top_border is not None and bottom_border is not None
+        and top_border > 0 and abs(top_border - bottom_border) < 0.01
+        and flex_metrics.top_margin >= max(1.0, top_border)
+        and flex_metrics.bottom_margin >= max(1.0, bottom_border)
+        and parent_style.border_style not in (None, 'none', 'hidden')
+        and abs(padding_top - padding_bottom) < 0.01
+        and abs(flex_metrics.top_margin - flex_metrics.bottom_margin) < 0.1
+        and parent_style.justify_content in (None, 'flex-start')
+        and child_style.margin_top is None and child_style.margin_bottom is None
+        and child_style.margin in (None, '0', '0px', '0 0 0 0')
+        and child_style.flex_grow in (None, '0', '0.0')
+    )
+    if center_fixed_text:
+        parent_style.justify_content = 'center'
+        child_style.margin_top = None
+    else:
+        child_style.margin_top = _to_pt_str(flex_metrics.top_margin)
+    fixed_width = not calc_no_width_layout(input_tree, flex_elem.data.uid, context_share_data)
+    if fixed_width:
         if not flex_metrics.is_horizontal_center:
             if flex_metrics.left_margin < flex_metrics.right_margin:
                 flex_elem.data.src.style.align_self = _flex_enum_to_str(dsl_enum.AlignItems.FLEX_START)
@@ -399,6 +436,41 @@ def _calc_column_cross_big_layout(input_tree, parent_node, children_list,
                 flex_elem.data.src.style.align_self = _flex_enum_to_str(dsl_enum.AlignItems.FLEX_END)
                 if flex_metrics.right_margin > 0:
                     flex_elem.data.src.style.margin_right = _to_pt_str(flex_metrics.right_margin)
+    left_border = border_px(parent_style.border_left_width or parent_style.border_width)
+    right_border = border_px(parent_style.border_right_width or parent_style.border_width)
+    padding_left, padding_right, _, _ = get_parent_padding(parent_node)
+    if (center_fixed_text and fixed_width and 'edit_width' not in flex_elem.data.extra_dict
+            and left_border is not None and right_border is not None and left_border > 0
+            and abs(left_border - right_border) < 0.01
+            and abs(padding_left - padding_right) < 0.01
+            and flex_metrics.left_margin >= max(1.0, left_border)
+            and flex_metrics.right_margin >= max(1.0, right_border)):
+        # Center the margin box in the symmetric content box. Its imbalance
+        # reproduces the design inset without guessing the used border width.
+        difference = flex_metrics.right_margin - flex_metrics.left_margin
+        child_style.align_self = 'center'
+        child_style.margin_left = _to_pt_str(-difference) if difference < -0.1 else None
+        child_style.margin_right = _to_pt_str(difference) if difference > 0.1 else None
+        parent_width = border_px(parent_style.width)
+        parent_height = border_px(parent_style.height)
+        if (parent_width is not None and parent_height is not None
+                and abs(parent_width - parent_node.data.width) < 0.1
+                and abs(parent_height - parent_node.data.height) < 0.1):
+            def from_center(offset):
+                if abs(offset) < 0.05:
+                    return '50%'
+                sign = '+' if offset > 0 else '-'
+                return f'calc(50% {sign} {_to_pt_str(abs(offset))})'
+
+            for elem in absolute_list:
+                absolute_style = elem.data.src.style
+                if (absolute_style.position != 'absolute' or absolute_style.transform is not None
+                        or 'edit_width' in elem.data.extra_dict or 'edit_height' in elem.data.extra_dict):
+                    continue
+                absolute_style.left = from_center(elem.data.x - parent_node.data.x - parent_width / 2)
+                absolute_style.top = from_center(elem.data.y - parent_node.data.y - parent_height / 2)
+                absolute_style.right = None
+                absolute_style.bottom = None
     if flex_elem.data.src.style.position is None:
         flex_elem.data.src.style.position = _flex_enum_to_str(dsl_enum.PositionType.RELATIVE)
     #_logger.info(f"应用纵向交叉大重叠布局: 父节点={parent_node.data.uid}, "
